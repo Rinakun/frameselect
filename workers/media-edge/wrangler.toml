@@ -5,9 +5,11 @@ workers_dev = false
 
 [[r2_buckets]]
 binding = "MEDIA_BUCKET"
+# Must equal R2_BUCKET in the web/media-worker environment (default shown below).
 bucket_name = "frameselect-media"
 
 [vars]
+# MUST SET to the HTTPS app origin, without a trailing slash. This is a placeholder.
 ALLOWED_ORIGIN = "https://example.com"
 
 # Add MEDIA_COOKIE_SECRET through: pnpm wrangler secret put MEDIA_COOKIE_SECRET

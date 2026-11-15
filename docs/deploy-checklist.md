@@ -159,7 +159,9 @@ gunakan tanda kutip, misalnya `EMAIL_FROM="Frameselect <noreply@example.com>"`.
 Gunakan komputer operator dengan Node.js 24 dan pnpm 10.20, bukan server yang menyimpan semua secret.
 Clone checkout yang sama, lalu `pnpm install --frozen-lockfile`. Di `workers/media-edge/wrangler.toml`,
 atur `ALLOWED_ORIGIN` ke origin HTTPS aplikasi (tanpa slash akhir), dan binding `MEDIA_BUCKET` ke
-bucket media private yang benar. Tambahkan route berikut untuk zone DNS Anda:
+bucket media private yang benar: `r2_buckets.bucket_name` wajib sama dengan `R2_BUCKET`
+(default contoh `frameselect-media`). `https://example.com` adalah placeholder yang wajib diganti.
+Tambahkan route berikut untuk zone DNS Anda:
 
 ```toml
 [[routes]]

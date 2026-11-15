@@ -45,7 +45,7 @@ Jalankan worker pada terminal kedua:
 pnpm dev:worker
 ```
 
-Untuk development tanpa `GOOGLE_DRIVE_API_KEY`, form galeri dapat dibuat tetapi worker impor membutuhkan API key nyata. Jangan menggunakan scraping halaman Drive.
+Untuk mengimpor foto, gunakan service account Google (disarankan): atur `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` untuk lokal atau `GOOGLE_SERVICE_ACCOUNT_KEY_B64` di production, lalu bagikan folder ke email service account sebagai Viewer. `GOOGLE_DRIVE_API_KEY` adalah fallback development dan memerlukan folder “Anyone with the link”. Jangan menggunakan scraping halaman Drive.
 
 ## Variabel penting
 

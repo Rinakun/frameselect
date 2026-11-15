@@ -19,7 +19,7 @@ Web/API adalah modular monolith. Hanya pipeline media dipisahkan menjadi worker 
 ## Batas kepercayaan
 
 - Tenant berasal dari Better Auth session dan membership database, tidak pernah dari `X-Tenant-ID`.
-- Tabel bisnis memiliki `tenant_id`, RLS aktif, dimiliki role migrasi terpisah, dan role runtime memakai `NOBYPASSRLS`. Role runtime tidak pernah menjadi pemilik tabel.
+- Tabel bisnis memiliki `tenant_id` dan `ENABLE ROW LEVEL SECURITY`, serta dimiliki role migrasi terpisah. Role runtime `frameselect_app` bukan pemilik tabel dan memakai `NOBYPASSRLS`, sehingga policy RLS berlaku untuk query aplikasi. Role owner `frameselect_owner` melewati RLS sebagai pemilik tabel dan hanya dipakai migrasi; kredensialnya tidak boleh mencapai aplikasi. `FORCE ROW LEVEL SECURITY` sebagai defense-in-depth masih menjadi hardening terbuka.
 - Lookup token publik hanya mengembalikan `gallery_id` dan `tenant_id`; query berikutnya selalu memakai konteks tenant dan gallery.
 - Worker menerima tenant dari outbox database dan menjalankan setiap job dalam transaction context tenant.
 - Platform admin melewati jalur terpisah dan tindakan operasional penting menghasilkan event.

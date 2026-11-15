@@ -131,8 +131,8 @@ gunakan tanda kutip, misalnya `EMAIL_FROM="Frameselect <noreply@example.com>"`.
 | `PLATFORM_ADMIN_EMAILS` | Email pemilik/admin platform; gunakan email yang sama saat bootstrap. |
 | `BETA_INBOX_EMAIL` | Alamat inbox penerima permintaan beta yang Anda pantau. |
 | `MEDIA_COOKIE_DOMAIN` | Domain induk aplikasi dan media, misalnya `.example.com`, tanpa skema/path. |
-| `REDIS_URL` | `redis://:PASSWORD_REDIS@redis:6379`, sama dengan `REDIS_PASSWORD`; Compose harus sudah mendukung autentikasi ini. |
-| `REDIS_PASSWORD` | Password Redis acak independen dari `openssl rand -hex 32`; tambahkan bila template belum memuatnya. |
+| `REDIS_URL` | `redis://:PASSWORD_REDIS@redis:6379`, gunakan password yang sama dengan `REDIS_PASSWORD`. Compose mewajibkan password ini dan mengaktifkan autentikasi Redis. |
+| `REDIS_PASSWORD` | Password Redis acak independen, misalnya dari `openssl rand -hex 32`; wajib diisi pada `.env.production`. |
 | `MEDIA_WORKER_CONCURRENCY` | `1` untuk VPS awal. |
 | `GOOGLE_SERVICE_ACCOUNT_KEY_B64` | Base64 satu baris dari key JSON service account (langkah 4.3). Wajib untuk production. |
 | `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | Kosong di production (dipakai untuk development lokal: path ke file key di luar repo). Jika keduanya diisi, B64 yang dipakai. |

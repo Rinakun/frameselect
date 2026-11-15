@@ -26,7 +26,9 @@ Docker socket tidak boleh dipublikasikan atau dimount ke container web/worker.
 
 ### Google Cloud
 
-Aktifkan Drive API, buat API key, batasi hanya ke Drive API dan IP publik VPS. Folder studio wajib “Anyone with the link”. Pantau response `403/429` dan penggunaan kuota.
+Aktifkan Drive API dan buat service account dengan scope baca Drive. Simpan key JSON di luar repository: set `GOOGLE_SERVICE_ACCOUNT_KEY_B64` (base64 satu baris; pilihan production) atau `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` (path lokal ke file). Bila keduanya diatur, B64 diprioritaskan. Studio membagikan folder sumber ke email service account sebagai **Viewer**; folder tidak perlu publik. `GOOGLE_DRIVE_API_KEY` hanya fallback development bila service account tidak dikonfigurasi dan folder harus “Anyone with the link”. Pantau response `403/429` dan penggunaan kuota.
+
+Redis Compose dilindungi password. Tetapkan `REDIS_PASSWORD` yang kuat dan pastikan nilainya cocok dengan password pada `REDIS_URL`; jangan gunakan endpoint Redis tanpa autentikasi.
 
 ### Email dan monitoring
 

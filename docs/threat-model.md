@@ -10,7 +10,7 @@ Foto klien, pilihan/komentar, PII galeri, kredensial studio, tenant boundary, ke
 |---|---|
 | Enumerasi link | UUID + HMAC token, hanya SHA-256 token disimpan |
 | Brute-force PIN | Argon2id, 5/15 menit per galeri+HMAC IP, aggregate limit, Turnstile setelah 3 gagal |
-| Kebocoran tenant | session membership, RLS + FORCE RLS, runtime NOBYPASSRLS, tenant-scoped key |
+| Kebocoran tenant | session membership, ENABLE ROW LEVEL SECURITY, runtime role non-owner dengan NOBYPASSRLS, tenant-scoped key |
 | Akses R2 langsung | bucket private, edge HMAC cookie, gallery ID match, origin check |
 | Race quota/multi-tab | `FOR UPDATE`, revision, `If-Match`, atomic count, idempotency |
 | CSRF | SameSite cookie, Better Auth protection, Origin check mutation custom |
@@ -30,6 +30,7 @@ Foto klien, pilihan/komentar, PII galeri, kredensial studio, tenant boundary, ke
 - Kuota/throttling Google tetap dapat menunda impor; circuit breaker hanya mencegah memperparah blokir.
 - Single VPS adalah single point of failure. Backup memberi RPO 24 jam, bukan high availability.
 - Compromise host/owner database berada di luar perlindungan RLS.
+- Migrasi saat ini hanya mengaktifkan RLS; role pemilik tabel `frameselect_owner` melewati policy sebagai owner, sedangkan runtime `frameselect_app` bukan owner dan `NOBYPASSRLS`. Kredensial owner hanya untuk migrasi dan tidak boleh tersedia bagi aplikasi. Mengaktifkan FORCE RLS sebagai defense-in-depth masih menjadi hardening terbuka.
 
 ## Checklist sebelum beta
 

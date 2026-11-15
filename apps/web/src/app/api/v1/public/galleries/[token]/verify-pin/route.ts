@@ -1,0 +1,14 @@
+import { eq } from "drizzle-orm";
+import { CLIENT_SESSION_SECONDS, verifyPinSchema } from "@frameselect/contracts";
+import { AppError, createOpaqueToken, hashNetworkIdentifier, sha256, verifySecret } from "@frameselect/core";
+import { accessSessions, galleries, galleryEvents } from "@frameselect/db/schema";
+import { withTenant } from "@frameselect/db";
+import { getPublicScope, requestIp, setClientCookies } from "@/lib/client-session";
+import { fixedWindowLimit, getRedis } from "@/lib/redis";
+import { verifyTurnstile } from "@/lib/turnstile";
+import { ok, withApi } from "@/lib/api";
+type Context={params:Promise<{token:string}>};
+
+export const POST=withApi(async(requestId,request:Request,context:Context)=>{const {token}=await context.params;const scope=await getPublicScope(token);const input=verifyPinSchema.parse(await request.json());const secret=process.env.IP_HASH_SECRET;if(!secret)throw new Error("IP_HASH_SECRET belum dikonfigurasi");const ip=requestIp(request);const ipHash=hashNetworkIdentifier(ip,secret);const redis=getRedis();const attemptKey=`pin:${scope.galleryId}:${ipHash}`;const previous=Number(await redis.get(attemptKey)??0);if(previous>=3)await verifyTurnstile(input.turnstileToken,ip);const rate=await fixedWindowLimit(attemptKey,5,15*60);const aggregate=await fixedWindowLimit(`pin-gallery:${scope.galleryId}`,100,15*60);if(!rate.allowed||!aggregate.allowed)throw new AppError("PIN_RATE_LIMITED","Terlalu banyak percobaan. Coba lagi nanti.",429,{retryAfter:Math.max(rate.retryAfter,aggregate.retryAfter)});
+const gallery=await withTenant(scope.tenantId,async(tx)=>(await tx.select().from(galleries).where(eq(galleries.id,scope.galleryId)).limit(1))[0]);if(!gallery||gallery.status!=="OPEN")throw new AppError("GALLERY_UNAVAILABLE","Galeri belum dibuka atau tidak tersedia",403);if(gallery.lockedAt)throw new AppError("GALLERY_LOCKED","Pilihan galeri ini sudah dikirim final",403);if(!await verifySecret(gallery.pinHash,input.pin))throw new AppError("INVALID_PIN","PIN tidak sesuai",401,{remainingAttempts:rate.remaining,turnstileRequired:rate.count>=3});
+await redis.del(attemptKey);const sessionToken=createOpaqueToken();const expiresAt=new Date(Date.now()+CLIENT_SESSION_SECONDS*1000);const userAgent=request.headers.get("user-agent")??"unknown";await withTenant(scope.tenantId,async(tx)=>{await tx.insert(accessSessions).values({tenantId:scope.tenantId,galleryId:scope.galleryId,tokenHash:sha256(sessionToken),ipHash,userAgentHash:hashNetworkIdentifier(userAgent,secret),expiresAt});await tx.insert(galleryEvents).values({tenantId:scope.tenantId,galleryId:scope.galleryId,type:"PIN_VERIFIED",actor:"client",metadata:{ipHash}})});await setClientCookies({publicToken:token,galleryId:scope.galleryId,sessionToken,expiresAt});return ok({verified:true,expiresAt,revision:gallery.revision},200,requestId)});

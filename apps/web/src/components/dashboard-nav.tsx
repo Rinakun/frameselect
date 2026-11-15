@@ -1,0 +1,10 @@
+"use client";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { Images, LayoutDashboard, LogOut, Plus, Settings, Shield } from "lucide-react";
+import { Brand } from "./brand";
+import { authClient } from "@/lib/auth-client";
+import { cn } from "@/lib/cn";
+
+const links=[{href:"/dashboard",label:"Ringkasan",icon:LayoutDashboard},{href:"/dashboard/galleries",label:"Galeri",icon:Images},{href:"/dashboard/galleries/new",label:"Buat galeri",icon:Plus},{href:"/dashboard/settings",label:"Pengaturan",icon:Settings}];
+export function DashboardNav({tenantName,isAdmin}:{tenantName:string;isAdmin:boolean}){const path=usePathname();const router=useRouter();return <aside className="border-b border-[#173e2f]/10 bg-[#f4f0e7] p-4 lg:fixed lg:inset-y-0 lg:left-0 lg:w-64 lg:border-r lg:border-b-0 lg:p-6"><div className="flex items-center justify-between lg:block"><Brand/><p className="hidden mt-5 rounded-xl bg-white px-3 py-2 text-xs font-bold text-[#173e2f]/60 lg:block">{tenantName}</p><nav className="flex gap-1 lg:mt-8 lg:grid" aria-label="Dashboard">{links.map(({href,label,icon:Icon})=><Link key={href} title={label} href={href} className={cn("focus-ring flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold transition hover:bg-white",path===href||href!=="/dashboard"&&path.startsWith(href)?"bg-[#173e2f] text-white":"text-[#173e2f]/65")}><Icon className="h-4 w-4"/><span className="hidden lg:inline">{label}</span></Link>)}{isAdmin&&<Link href="/admin" className="focus-ring flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold text-[#a84526] hover:bg-white"><Shield className="h-4 w-4"/><span className="hidden lg:inline">Admin platform</span></Link>}</nav></div><button onClick={async()=>{await authClient.signOut();router.push("/login");router.refresh()}} className="focus-ring mt-8 hidden w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold text-[#173e2f]/55 hover:bg-white lg:flex"><LogOut className="h-4 w-4"/>Keluar</button></aside>}

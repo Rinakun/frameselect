@@ -1,0 +1,80 @@
+# Operasional dan Deployment
+
+## Provisioning VPS
+
+Target awal: Ubuntu 24.04 LTS, 2 vCPU, RAM 8 GB, SSD minimal 80 GB.
+
+1. Buat user deploy non-root dengan sudo terbatas.
+2. Gunakan SSH key-only; nonaktifkan password dan root login.
+3. Batasi SSH ke IP admin. Jangan membuka port web; Cloudflare Tunnel memakai koneksi outbound.
+4. Instal Docker Engine + Compose, `age`, AWS CLI, dan pembaruan keamanan otomatis.
+5. Sediakan swap terenkripsi 2 GB sesuai prosedur distribusi/provider.
+6. Clone ke `/opt/frameselect`, lalu simpan `.env.production` sebagai `root:root` mode `0600`.
+
+Docker socket tidak boleh dipublikasikan atau dimount ke container web/worker.
+
+## Layanan eksternal
+
+### Cloudflare
+
+- Buat Tunnel menuju `http://web:3000`; simpan token pada `.env.production`.
+- Buat R2 bucket media private dan bucket backup terpisah.
+- Deploy `workers/media-edge`, set route media subdomain, binding R2, `ALLOWED_ORIGIN`, dan secret `MEDIA_COOKIE_SECRET` yang sama dengan web.
+- Set `MEDIA_COOKIE_DOMAIN=.domain-anda.tld` agar cookie berlaku di media subdomain.
+- Aktifkan Turnstile dan isi site/secret key.
+- Pasang alert manual pada R2 70% dan 90%; evaluasi Workers pada 70.000 request/hari.
+
+### Google Cloud
+
+Aktifkan Drive API, buat API key, batasi hanya ke Drive API dan IP publik VPS. Folder studio wajib “Anyone with the link”. Pantau response `403/429` dan penggunaan kuota.
+
+### Email dan monitoring
+
+Verifikasi domain Resend. UptimeRobot memantau landing, `/health/ready`, media `/health`, dan synthetic gallery khusus tanpa data klien nyata.
+
+## Deploy pertama
+
+```bash
+cd /opt/frameselect
+docker compose -f infra/docker-compose.yml build
+docker compose -f infra/docker-compose.yml up -d
+docker compose -f infra/docker-compose.yml ps
+docker compose -f infra/docker-compose.yml logs --tail=100 web worker
+```
+
+Compose menunggu PostgreSQL/Redis sehat, menjalankan migrasi sebagai owner, lalu memulai web dan worker sebagai user non-root. Container web tidak mempublikasikan port host.
+
+Buat admin pertama satu kali:
+
+```bash
+docker compose -f infra/docker-compose.yml run --rm worker \
+  pnpm admin:bootstrap admin@domain.tld 'kata-sandi-kuat' 'Nama Admin'
+```
+
+## Release dan rollback
+
+Sebelum release: jalankan CI, backup database, build image dengan tag commit, lalu `docker compose up -d`. Jangan mengubah migration yang sudah diterapkan. Rollback aplikasi memakai tag image sebelumnya. Jika migration tidak backward-compatible, gunakan migration perbaikan baru; restore database hanya untuk insiden data.
+
+## Backup
+
+Jalankan `ops/backup.sh` setiap hari via systemd timer. Script membuat `pg_dump` custom, mengenkripsi dengan age, dan mengunggah ke R2 backup. Atur lifecycle bucket:
+
+- prefix `daily/`: 7 hari;
+- prefix `weekly/`: 28 hari.
+
+Jalankan `ops/restore-test.sh` minimal bulanan. Redis tidak dibackup sebagai sumber kebenaran.
+
+## Observability
+
+- `/health/live`: proses web hidup;
+- `/health/ready`: database dapat diakses;
+- `/health/dependencies`: database + Redis, dilindungi `HEALTH_TOKEN`;
+- port worker 4001 internal: status media worker.
+
+Pantau CPU/RAM/disk, koneksi PostgreSQL, queue depth/oldest job, import success/failure, p95 API, error rate, PIN failures, R2, dan galeri aktif. Log JSON diputar menurut ukuran dan disimpan 14 hari.
+
+Trigger investigasi/upgrade: CPU >70% atau RAM >75% selama 15 menit; disk database >70%; p95 >500 ms atau error >1% selama 10 menit; job tertua >15 menit; R2 >8 GB; Workers >70.000 request/hari.
+
+## Retensi
+
+Lifecycle worker menandai expiry, menjadwalkan purge derivatif 30 hari kemudian, dan menjalankan pruning harian untuk feedback/audit 12 bulan serta access log/outbox teknis 90 hari. Verifikasi backup sebelum penghapusan batch pertama di produksi.

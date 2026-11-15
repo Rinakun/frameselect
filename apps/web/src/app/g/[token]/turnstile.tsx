@@ -1,0 +1,4 @@
+"use client";
+import { useEffect,useRef } from "react";
+declare global { interface Window { turnstile?: { render:(element:HTMLElement,options:{sitekey:string;callback:(token:string)=>void;theme?:string})=>string } } }
+export function Turnstile({onToken}:{onToken:(token:string)=>void}){const ref=useRef<HTMLDivElement>(null);useEffect(()=>{const sitekey=process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;if(!sitekey||!ref.current)return;const render=()=>{if(ref.current&&window.turnstile)window.turnstile.render(ref.current,{sitekey,callback:onToken,theme:"light"})};if(window.turnstile){render();return}const script=document.createElement("script");script.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";script.async=true;script.defer=true;script.onload=render;document.head.appendChild(script)},[onToken]);return <div ref={ref} className="min-h-16"/>}

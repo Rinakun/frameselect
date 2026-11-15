@@ -1,0 +1,22 @@
+node_modules/
+.pnpm-store/
+.next/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db
+backups/
+tmp/
+secrets/
+docker-data/
+.wrangler/
+
+# graphify: machine-local cache and snapshots
+graphify-out/cache/
+graphify-out/.graphify_root
+graphify-out/20*/

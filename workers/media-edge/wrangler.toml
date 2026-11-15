@@ -1,0 +1,13 @@
+name = "frameselect-media-edge"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+workers_dev = false
+
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "frameselect-media"
+
+[vars]
+ALLOWED_ORIGIN = "https://example.com"
+
+# Add MEDIA_COOKIE_SECRET through: pnpm wrangler secret put MEDIA_COOKIE_SECRET

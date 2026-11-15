@@ -1,0 +1,9 @@
+import Link from "next/link";
+import { desc, ne } from "drizzle-orm";
+import { galleries } from "@frameselect/db/schema";
+import { withTenant } from "@frameselect/db";
+import { requireTenantContext } from "@/lib/session";
+import { DashboardHeader } from "@/components/dashboard-header";
+import { ButtonLink } from "@/components/button";
+import { StatusBadge } from "@/components/status-badge";
+export default async function GalleriesPage(){const {membership}=await requireTenantContext();const rows=await withTenant(membership.tenantId,tx=>tx.select().from(galleries).where(ne(galleries.status,"DELETED")).orderBy(desc(galleries.createdAt)));return <><DashboardHeader eyebrow="Galeri" title="Pekerjaan aktif" description="Satu galeri untuk satu klien agar pilihan, komentar, dan riwayat tetap sederhana." action={<ButtonLink href="/dashboard/galleries/new">Buat galeri</ButtonLink>}/><div className="mt-10 grid gap-4 md:grid-cols-2 xl:grid-cols-3">{rows.map(g=><Link key={g.id} href={`/dashboard/galleries/${g.id}`} className="group rounded-2xl border border-[#173e2f]/10 bg-white p-6 transition hover:-translate-y-1 hover:shadow-xl"><div className="flex items-start justify-between"><StatusBadge status={g.status}/><span className="text-xs font-bold text-[#173e2f]/40">{g.processedCount}/{g.photoCount}</span></div><h2 className="font-display mt-8 text-2xl font-bold">{g.title}</h2><p className="mt-1 text-sm text-[#173e2f]/55">{g.clientName}</p><div className="mt-6 h-2 overflow-hidden rounded-full bg-[#f4f0e7]"><div className="h-full bg-[#f17b4f]" style={{width:`${g.photoCount?Math.round(g.processedCount/g.photoCount*100):0}%`}}/></div><p className="mt-5 text-xs text-[#173e2f]/45">Kedaluwarsa {new Intl.DateTimeFormat("id-ID",{dateStyle:"medium"}).format(g.expiresAt)}</p></Link>)}{rows.length===0&&<p className="col-span-full rounded-2xl border border-dashed border-[#173e2f]/20 p-12 text-center text-[#173e2f]/55">Belum ada galeri.</p>}</div></>}

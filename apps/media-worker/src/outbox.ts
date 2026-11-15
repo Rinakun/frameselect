@@ -1,0 +1,6 @@
+import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
+import type { Queue } from "bullmq";
+import { outboxEvents } from "@frameselect/db/schema";
+import { withPlatformAdmin } from "@frameselect/db";
+
+export async function dispatchOutbox(queue:Queue){const events=await withPlatformAdmin("worker-dispatcher",tx=>tx.select().from(outboxEvents).where(and(isNull(outboxEvents.publishedAt),lte(outboxEvents.availableAt,new Date()))).orderBy(asc(outboxEvents.createdAt)).limit(20));for(const event of events){try{await queue.add(event.type,{...(event.payload as Record<string,unknown>),tenantId:event.tenantId},{jobId:event.id,attempts:3,backoff:{type:"exponential",delay:5_000,jitter:0.3},removeOnComplete:{age:86_400,count:1000},removeOnFail:{age:604_800,count:2000}});await withPlatformAdmin("worker-dispatcher",tx=>tx.update(outboxEvents).set({publishedAt:new Date(),lastError:null}).where(eq(outboxEvents.id,event.id)))}catch(error){await withPlatformAdmin("worker-dispatcher",tx=>tx.update(outboxEvents).set({attempts:sql`${outboxEvents.attempts}+1`,lastError:error instanceof Error?error.message:"Queue dispatch gagal",availableAt:new Date(Date.now()+30_000)}).where(eq(outboxEvents.id,event.id)))}}}

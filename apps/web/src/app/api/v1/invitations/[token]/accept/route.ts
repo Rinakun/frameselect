@@ -1,0 +1,11 @@
+import { and, eq, gt, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { hashSecret, sha256 } from "@frameselect/core";
+import { account, invitations, platformAuditEvents, tenantMemberships, user } from "@frameselect/db/schema";
+import { withPlatformAdmin } from "@frameselect/db";
+import { AppError } from "@frameselect/core";
+import { ok, withApi } from "@/lib/api";
+type Context={params:Promise<{token:string}>};
+const schema=z.object({name:z.string().trim().min(2).max(120),password:z.string().min(10).max(128)});
+export const POST=withApi(async(requestId,request:Request,context:Context)=>{const {token}=await context.params;const input=schema.parse(await request.json());const result=await withPlatformAdmin("public-invitation-accept",async(tx)=>{const invite=(await tx.select().from(invitations).where(and(eq(invitations.tokenHash,sha256(token)),eq(invitations.status,"pending"),gt(invitations.expiresAt,new Date()))).limit(1))[0];if(!invite)throw new AppError("INVITATION_INVALID","Undangan tidak valid atau telah kedaluwarsa",404);const existing=await tx.execute<{id:string}>(sql`select id from users where lower(email)=lower(${invite.email}) limit 1`);let userId=existing.rows[0]?.id;if(!userId){userId=randomUUID();const passwordHash=await hashSecret(input.password);await tx.insert(user).values({id:userId,name:input.name,email:invite.email.toLowerCase(),emailVerified:true});await tx.insert(account).values({id:randomUUID(),accountId:userId,providerId:"credential",userId,password:passwordHash})}await tx.insert(tenantMemberships).values({tenantId:invite.tenantId,userId,role:invite.role}).onConflictDoNothing();await tx.update(invitations).set({status:"accepted",acceptedAt:new Date()}).where(eq(invitations.id,invite.id));await tx.insert(platformAuditEvents).values({tenantId:invite.tenantId,actorId:userId,action:"INVITATION_ACCEPTED",metadata:{role:invite.role}});return {email:invite.email}});return ok({accepted:true,email:result.email},200,requestId)});

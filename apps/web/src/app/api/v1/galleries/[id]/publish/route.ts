@@ -1,0 +1,10 @@
+import { and, eq } from "drizzle-orm";
+import { AppError } from "@frameselect/core";
+import { galleries, galleryEvents } from "@frameselect/db/schema";
+import { withTenant } from "@frameselect/db";
+import { notFound } from "@frameselect/core/errors";
+import { requireTenantContext } from "@/lib/session";
+import { ok, withApi } from "@/lib/api";
+import { safeGallery } from "@/lib/gallery";
+type Context={params:Promise<{id:string}>};
+export const POST=withApi(async(requestId,_request:Request,context:Context)=>{const {session,membership}=await requireTenantContext();const {id}=await context.params;const row=await withTenant(membership.tenantId,async(tx)=>{const [gallery]=await tx.select().from(galleries).where(and(eq(galleries.id,id),eq(galleries.tenantId,membership.tenantId))).limit(1);if(!gallery)throw notFound();if(!["READY","OPEN"].includes(gallery.status))throw new AppError("GALLERY_NOT_READY","Galeri belum selesai diproses",409);const [updated]=await tx.update(galleries).set({status:"OPEN",publishedAt:gallery.publishedAt??new Date()}).where(eq(galleries.id,id)).returning();await tx.insert(galleryEvents).values({tenantId:membership.tenantId,galleryId:id,type:"GALLERY_PUBLISHED",actor:"photographer",actorId:session.user.id,metadata:{}});return updated});if(!row)throw notFound();return ok(safeGallery(row),200,requestId)});

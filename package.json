@@ -1,0 +1,23 @@
+{
+  "name": "frameselect",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.20.0",
+  "engines": {
+    "node": ">=24.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @frameselect/web dev",
+    "dev:worker": "pnpm --filter @frameselect/media-worker dev",
+    "build": "pnpm --filter \"./apps/**\" --filter \"./packages/**\" --filter \"./workers/**\" -r --if-present build",
+    "typecheck": "pnpm --filter \"./apps/**\" --filter \"./packages/**\" --filter \"./workers/**\" -r --if-present typecheck",
+    "test": "pnpm --filter \"./apps/**\" --filter \"./packages/**\" --filter \"./workers/**\" -r --if-present test",
+    "lint": "pnpm --filter \"./apps/**\" --filter \"./packages/**\" --filter \"./workers/**\" -r --if-present lint",
+    "check": "pnpm typecheck && pnpm test && pnpm lint",
+    "db:generate": "pnpm --filter @frameselect/db generate",
+    "db:migrate": "pnpm --filter @frameselect/db migrate",
+    "db:seed": "pnpm --filter @frameselect/db seed",
+    "admin:bootstrap": "pnpm exec tsx ops/bootstrap-admin.ts"
+  }
+}

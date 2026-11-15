@@ -1,0 +1,10 @@
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import { platformAuditEvents, tenants } from "@frameselect/db/schema";
+import { withPlatformAdmin } from "@frameselect/db";
+import { notFound } from "@frameselect/core/errors";
+import { requirePlatformAdmin } from "@/lib/session";
+import { ok, withApi } from "@/lib/api";
+type Context={params:Promise<{id:string}>};
+const inputSchema=z.object({status:z.enum(["active","suspended"])});
+export const PATCH=withApi(async(requestId,request:Request,context:Context)=>{const admin=await requirePlatformAdmin();const {id}=await context.params;const input=inputSchema.parse(await request.json());const row=await withPlatformAdmin(admin.user.id,async(tx)=>{const updated=(await tx.update(tenants).set({status:input.status,suspendedAt:input.status==="suspended"?new Date():null}).where(eq(tenants.id,id)).returning())[0];if(updated)await tx.insert(platformAuditEvents).values({tenantId:id,actorId:admin.user.id,action:input.status==="suspended"?"TENANT_SUSPENDED":"TENANT_ACTIVATED",metadata:{}});return updated});if(!row)throw notFound("Tenant tidak ditemukan");return ok(row,200,requestId)});

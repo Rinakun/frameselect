@@ -51,8 +51,9 @@ GitHub Actions saat ini **tidak berjalan** (masalah billing akun), jadi verifika
 
 1. `pnpm check` lulus tanpa error.
 2. Jika menyentuh `apps/web`: `pnpm --filter @frameselect/web build` juga lulus.
-3. Perilaku baru atau bug fix disertai test bila memungkinkan.
-4. Tulis di deskripsi PR perintah apa saja yang dijalankan dan hasilnya. Jangan klaim lulus tanpa menjalankannya.
+3. Jika menyentuh `packages/db`, migrasi, atau route yang dicerminkan integration suite (`public/galleries/[token]/feedback/route.ts` dan `galleries/[id]/import/route.ts` di `apps/web/src/app/api/v1/`): `pnpm test:integration` juga lulus (butuh Docker, port 5433). Suite memeriksa fingerprint route tersebut, jadi perubahan route wajib disertai pembaruan mirror di `packages/db/integration/transactions.ts`.
+4. Perilaku baru atau bug fix disertai test bila memungkinkan.
+5. Tulis di deskripsi PR perintah apa saja yang dijalankan dan hasilnya. Jangan klaim lulus tanpa menjalankannya.
 
 ## Aturan kerja paralel (Claude + Codex)
 

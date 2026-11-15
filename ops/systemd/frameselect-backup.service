@@ -1,0 +1,22 @@
+[Unit]
+Description=Frameselect encrypted PostgreSQL backup to R2
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/frameselect
+EnvironmentFile=/opt/frameselect/.env.production
+EnvironmentFile=/etc/frameselect-backup.env
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=AWS_DEFAULT_REGION=auto AWS_EC2_METADATA_DISABLED=true AWS_PAGER=
+Environment=COMPOSE_FILE=/opt/frameselect/infra/docker-compose.yml
+Environment=COMPOSE_ENV_FILES=/opt/frameselect/.env.production
+# Existing script invokes Compose from infra/ and uses AWS-standard credentials.
+ExecStart=/bin/bash -Eeuo pipefail -c 'export AWS_ACCESS_KEY_ID="$${R2_ACCESS_KEY_ID:?}" AWS_SECRET_ACCESS_KEY="$${R2_SECRET_ACCESS_KEY:?}"; exec /bin/bash /opt/frameselect/ops/backup.sh'
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+TimeoutStartSec=2h

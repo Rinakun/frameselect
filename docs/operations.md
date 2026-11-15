@@ -19,7 +19,8 @@ Docker socket tidak boleh dipublikasikan atau dimount ke container web/worker.
 
 - Buat Tunnel menuju `http://web:3000`; simpan token pada `.env.production`.
 - Buat R2 bucket media private dan bucket backup terpisah.
-- Deploy `workers/media-edge`, set route media subdomain, binding R2, `ALLOWED_ORIGIN`, dan secret `MEDIA_COOKIE_SECRET` yang sama dengan web.
+- Deploy `workers/media-edge`, set route media subdomain, binding R2, `ALLOWED_ORIGIN`, dan secret `MEDIA_COOKIE_SECRET` yang sama dengan web. `r2_buckets.bucket_name` di `wrangler.toml` wajib sama dengan `R2_BUCKET` (default contoh: `frameselect-media`). `ALLOWED_ORIGIN` wajib diganti dari placeholder `https://example.com` ke origin HTTPS aplikasi tanpa slash akhir.
+- Respons media ke browser memakai `Cache-Control: private, max-age=31536000, immutable`; key derivative memuat checksum sumber, ID foto, dan varian. Cache internal Worker menyimpan salinan dengan `public` agar Cache API dapat menyimpannya, tetapi autentikasi cookie dan pemeriksaan Origin selalu berjalan sebelum cache lookup; respons cache diubah kembali menjadi `private`.
 - Set `MEDIA_COOKIE_DOMAIN=.domain-anda.tld` agar cookie berlaku di media subdomain.
 - Aktifkan Turnstile dan isi site/secret key.
 - Pasang alert manual pada R2 70% dan 90%; evaluasi Workers pada 70.000 request/hari.

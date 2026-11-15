@@ -3,5 +3,5 @@
   "compilerOptions": {
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "drizzle.config.ts"]
+  "include": ["src/**/*.ts", "integration/**/*.ts", "vitest.integration.config.ts", "drizzle.config.ts"]
 }

@@ -7,6 +7,59 @@
 - E2E: admin tenant → owner invite → studio create/import/publish → klien PIN/pilih/komentar/submit → studio review/unlock.
 - Security: CSRF, cookie flags, brute force, enumeration, XSS, injection, media lintas galeri, R2 tanpa cookie.
 
+## Integration PostgreSQL 18 (otomatis)
+
+Prasyarat: Node.js 24, pnpm 10.20, Docker yang sedang berjalan, dan port **127.0.0.1:5433** kosong. Jalankan dari root repo:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm test:integration
+# Perintah ekuivalen:
+pnpm --filter @frameselect/db test:integration
+```
+
+Windows/PowerShell pada mesin pengembangan ini:
+
+```powershell
+$env:PATH = 'D:\Photoselect\.tools\node-v24.22.1\node-v24.22.1-win-x64;' + $env:PATH
+pnpm install --frozen-lockfile
+pnpm test:integration
+```
+
+Runner `packages/db/scripts/test-integration.mjs` menjalankan urutan berikut secara otomatis:
+
+1. Membuat satu container `frameselect-it-pg` dari `postgres:18-bookworm`, `--rm`, batas memori 512 MiB, port `127.0.0.1:5433:5432`, dengan password acak sementara. Docker Desktop Windows ditemukan di `%LOCALAPPDATA%/Programs/DockerDesktop/resources/bin/docker.exe`; platform lain memakai `docker` di PATH.
+2. Menunggu PostgreSQL siap, lalu menjalankan **skrip bootstrap produksi yang asli** `infra/postgres/00-create-runtime-role.sh` melalui `docker exec --interactive frameselect-it-pg bash -s`. Role `frameselect_owner` membuat database `frameselect` dan role `frameselect_app` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`).
+3. Menjalankan `tsx src/migrate.ts` dari `packages/db` sebagai owner melalui `MIGRATION_DATABASE_URL`; seluruh migrasi asli dijalankan oleh migrator Drizzle.
+4. Menjalankan `vitest run --config vitest.integration.config.ts` dengan `DATABASE_URL` sebagai **frameselect_app**, maksimal delapan koneksi. Owner hanya dipakai untuk fixture/reset dan pemeriksaan hasil independen. Setiap test mengisi ulang dua tenant dan delapan foto per galeri.
+5. Menghentikan container dengan `docker stop --time 5 frameselect-it-pg` pada sukses, gagal, atau SIGINT/SIGTERM; `--rm` menghapus container dan data sementara. Nama/port yang telah dipakai menyebabkan runner gagal tanpa menghentikan container yang sudah ada. Jika proses dibunuh paksa, periksa container ini lalu hentikan dengan perintah tersebut.
+
+Runner selalu mengganti URL database pada child process dengan URL container sementara; tidak membaca `.env` dan tidak mengakses database dari `DATABASE_URL` shell. Project Compose `frameselect` dan port 3000/5432/6379 tidak disentuh. Tidak ada variabel environment aplikasi baru yang harus dikonfigurasi. Penanda internal runner mencegah fixture dijalankan langsung tanpa runner. `pnpm test` tetap bebas database: package db tidak mempunyai script `test`, dan file `*.integration.ts` hanya ditemukan oleh konfigurasi khusus ini. Test TypeScript ikut diperiksa oleh `pnpm check`.
+
+### Matriks cakupan
+
+| Jaminan | Pemeriksaan otomatis |
+| --- | --- |
+| Role runtime | PostgreSQL major 18, `current_user=frameselect_app`, bukan superuser, `rolbypassrls=false`, tidak memiliki tabel atau membership role lain |
+| Semua tabel tenant | Katalog `pg_class`/`pg_attribute` menemukan setiap tabel dengan `tenant_id` ditambah `tenants`; semua wajib RLS aktif dan tercantum dalam fixture/matriks perilaku, sehingga tabel baru tanpa cakupan menggagalkan test |
+| RLS | SELECT tenant B tersembunyi; INSERT tenant B ditolak dengan SQLSTATE `42501` dari RLS; UPDATE/DELETE tenant B tidak mengubah baris; pemindahan baris A ke B ditolak; koneksi baru tanpa konteks tidak melihat baris |
+| Admin dan pool | `withPlatformAdmin` melihat dua tenant; konteks actor/admin/tenant tidak bocor setelah commit/rollback atau penggunaan ulang delapan koneksi; audit hanya admin; event galeri append-only, DELETE hanya admin, UPDATE ditolak bahkan untuk admin runtime |
+| Public lookup | Fungsi `lookup_public_gallery` hanya mengembalikan `gallery_id`/`tenant_id`; helper memetakan hanya dua field; token tidak dikenal, galeri DELETED/EXPIRED, dan expiry yang lewat tidak ditemukan |
+| Membership | User dan tenant yang diminta harus cocok; tenant suspended dan user tidak dikenal ditolak |
+| Feedback | Simpan valid, stale revision, foto lintas galeri, quota boundary dengan deselection; penolakan batch mengembalikan seluruh feedback/comment, revision, timestamp, dan event ke keadaan semula |
+| Race quota | Delapan transaksi berbarengan pada revision sama; hanya satu lolos, sisanya stale; retry dengan revision terbaru berakhir tepat tiga pilihan dari kuota tiga dan lima penolakan quota |
+| Idempotency | Replay berurutan tidak menulis ulang, key terisolasi per galeri; delapan request key sama hanya menghasilkan satu perubahan dan satu event; replay setelah commit berhasil |
+| Outbox import | Satu request menghasilkan tepat satu `gallery.import`, perubahan status, dan event audit yang menunjuk ID outbox; kegagalan setelah seluruh write membatalkan ketiganya |
+
+Tabel yang dicakup: `tenants`, `tenant_memberships`, `plan_limits`, `invitations`, `galleries`, `gallery_photos`, `photo_derivatives`, `photo_feedback`, `gallery_events`, `access_sessions`, `outbox_events`, `platform_audit_events`. Audit platform memang tidak terlihat oleh tenant mana pun; event galeri memang tidak dapat di-UPDATE. Test mengikuti pengecualian kebijakan ini secara eksplisit.
+
+### Batas cakupan dan bug yang diketahui
+
+- **Bug concurrency idempotency (HTTP 409 pada retry simultan):** route feedback memeriksa `gallery_events` **sebelum** `FOR UPDATE`, lalu tidak memeriksa key lagi sesudah memperoleh lock. Dua request dengan key/revision sama yang sama-sama membaca sebelum commit membuat request kedua ditolak `STALE_REVISION`, bukan menerima replay sukses. Data tetap diterapkan sekali. Test normal membuktikan kode penolakan dan jumlah write; satu `it.fails` terpisah menyatakan perilaku replay sukses yang diinginkan. Ketika route diperbaiki, test itu harus menjadi `it` biasa (Vitest akan gagal jika expected-failure tiba-tiba berhasil). Perbaikan berada di `apps/web`, di luar lingkup suite database ini.
+- Test mereproduksi transaksi route feedback/import melalui helper `withTenant` dan SQL/Drizzle asli, tanpa HTTP, autentikasi, atau validator request. Fingerprint SHA-256 sumber route (dinormalisasi LF) memaksa review ulang `integration/transactions.ts` ketika route berubah; jangan sekadar memperbarui hash tanpa membandingkan urutan query dan semantik rollback. Error adapter membawa kode yang sama, tanpa message/status HTTP. Barrier test hanya mengatur urutan request di antara duplicate lookup dan lock; SQL tidak di-mock.
+- Migrasi saat ini menggunakan **ENABLE RLS**, bukan FORCE RLS; proteksi runtime dibuktikan dengan role non-owner/NOBYPASSRLS. Penyebutan FORCE RLS di `docs/threat-model.md` belum sesuai dengan migrasi. Owner tetap melewati RLS untuk lookup `SECURITY DEFINER` dan fixture.
+- Recovery dispatcher/BullMQ, rate limit, lifecycle, validasi session HTTP, dan keamanan endpoint lengkap masih memerlukan test tersendiri. Cakupan outbox di sini membuktikan atomic commit/rollback dan baris pending; tidak mengklaim pengiriman Redis telah diuji.
+
 ## Dataset media
 
 Siapkan dataset berlisensi 100 dan 300 foto, corrupt JPEG, file >25 MB, >60 MP, duplicate filename, PNG, WebP, subfolder, dan file yang hilang setelah sync. Pastikan original tidak tersisa, EXIF hilang, retry maksimal tiga, resync idempotent, perubahan menghasilkan key baru, dan file hilang tidak menghapus feedback.

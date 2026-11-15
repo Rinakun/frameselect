@@ -14,6 +14,7 @@
     "build": "pnpm --filter \"./apps/**\" --filter \"./packages/**\" --filter \"./workers/**\" -r --if-present build",
     "typecheck": "pnpm --filter \"./apps/**\" --filter \"./packages/**\" --filter \"./workers/**\" -r --if-present typecheck",
     "test": "pnpm --filter \"./apps/**\" --filter \"./packages/**\" --filter \"./workers/**\" -r --if-present test",
+    "test:integration": "pnpm --filter @frameselect/db test:integration",
     "lint": "pnpm --filter \"./apps/**\" --filter \"./packages/**\" --filter \"./workers/**\" -r --if-present lint",
     "check": "pnpm typecheck && pnpm test && pnpm lint",
     "db:generate": "pnpm --filter @frameselect/db generate",

@@ -33,7 +33,7 @@ Prasyarat: Node.js 24, pnpm 10, Docker/Compose, serta akun Google Cloud dan Clou
 ```bash
 cp .env.example .env
 pnpm install
-docker compose -f infra/docker-compose.yml -f infra/docker-compose.dev.yml up postgres redis -d
+docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.dev.yml up postgres redis -d
 pnpm db:migrate
 pnpm admin:bootstrap admin@example.com 'kata-sandi-yang-kuat' 'Admin Frameselect'
 pnpm dev

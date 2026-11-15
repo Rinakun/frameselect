@@ -1,0 +1,26 @@
+[Unit]
+Description=Frameselect monthly restore verification of latest daily R2 backup
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/frameselect
+EnvironmentFile=/opt/frameselect/.env.production
+EnvironmentFile=/etc/frameselect-backup.env
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=AWS_DEFAULT_REGION=auto AWS_EC2_METADATA_DISABLED=true AWS_PAGER=
+Environment=COMPOSE_FILE=/opt/frameselect/infra/docker-compose.yml
+Environment=COMPOSE_ENV_FILES=/opt/frameselect/.env.production
+RuntimeDirectory=frameselect-restore-test
+RuntimeDirectoryMode=0700
+# Download only ciphertext; fail if no backup exists. The age function adds the
+# missing identity option to the unchanged restore script, without logging keys.
+# $$ escapes systemd variable expansion; bash receives a single dollar sign.
+ExecStart=/bin/bash -Eeuo pipefail -c 'export AWS_ACCESS_KEY_ID="$${R2_ACCESS_KEY_ID:?}" AWS_SECRET_ACCESS_KEY="$${R2_SECRET_ACCESS_KEY:?}"; test -s /etc/frameselect/backup-age.key; key=$$(aws --endpoint-url "$${R2_ENDPOINT:?}" s3api list-objects-v2 --bucket "$${R2_BACKUP_BUCKET:?}" --prefix daily/ --query "sort_by(Contents, &LastModified)[-1].Key" --output text); [[ -n "$$key" && "$$key" != None && "$$key" == daily/*.dump.age ]]; aws --endpoint-url "$$R2_ENDPOINT" s3 cp "s3://$$R2_BACKUP_BUCKET/$$key" /run/frameselect-restore-test/latest.dump.age --only-show-errors; age() { /usr/bin/age --identity /etc/frameselect/backup-age.key "$$@"; }; export -f age; /bin/bash /opt/frameselect/ops/restore-test.sh /run/frameselect-restore-test/latest.dump.age'
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+TimeoutStartSec=2h

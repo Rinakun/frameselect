@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Frameselect backup
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 UTC
+RandomizedDelaySec=30m
+Persistent=true
+Unit=frameselect-backup.service
+
+[Install]
+WantedBy=timers.target

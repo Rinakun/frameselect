@@ -82,3 +82,11 @@ Trigger investigasi/upgrade: CPU >70% atau RAM >75% selama 15 menit; disk databa
 ## Retensi
 
 Lifecycle worker menandai expiry, menjadwalkan purge derivatif 30 hari kemudian, dan menjalankan pruning harian untuk feedback/audit 12 bulan serta access log/outbox teknis 90 hari. Verifikasi backup sebelum penghapusan batch pertama di produksi.
+
+## Recovery impor terhenti
+
+Worker memeriksa maksimal 100 kandidat `PROCESSING` saat startup dan setiap menit. `IMPORT_STALE_MINUTES` menentukan batas tanpa kemajuan (default 30 menit, rentang 1-1440; nilai tidak valid kembali ke default). `galleries.updated_at` diperbarui oleh Drizzle pada setiap hasil foto, awal listing, dan akhir impor; aktivitas lain pada galeri juga menunda recovery secara konservatif. Tidak perlu migrasi atau timestamp baru.
+
+Discovery memakai `withPlatformAdmin`, lalu setiap galeri dikunci dan dicek ulang di `withTenant`. Kandidat yang baru mengalami kemajuan atau sudah berganti status dilewati. Semua outbox import galeri diperiksa: event belum terbit (termasuk `available_at` di masa depan) atau job BullMQ selain `completed`/`failed` mencegah recovery. Dengan demikian job aktif, antrean, retry/stalled, dan cooldown throttling tetap dikelola BullMQ/outbox. Bila Redis gagal dibaca, transaksi tidak mengubah galeri dan worker mencatat `import_recovery_failed`. Job aktif yang macet tetapi masih memegang lock BullMQ sengaja tidak disentuh; investigasi worker sebelum menghentikannya.
+
+Jika tidak ada pekerjaan tertunda/aktif, galeri stale menjadi `FAILED`, `last_import_error` berbahasa Indonesia meminta sinkronisasi ulang, dan event `IMPORT_RECOVERED` menyimpan waktu kemajuan terakhir. Foto/feedback dan hitungan tidak dihapus. Recovery tidak membuat retry otomatis; studio mencoba ulang manual sehingga tidak ada loop recovery atau duplikasi retry circuit breaker. Dua worker recovery diserialisasi oleh row lock dan pemeriksaan status. Pengecekan antrean dilakukan saat lock galeri dipegang: permintaan import baru tidak bisa terbit di antaranya, dan job yang masih dapat mulai/resume menyebabkan recovery dilewati. Ini mengasumsikan job berasal dari dispatcher outbox; jangan menjalankan ulang job terminal secara manual di Redis bersamaan dengan recovery.

@@ -36,10 +36,10 @@ Verifikasi domain Resend. UptimeRobot memantau landing, `/health/ready`, media `
 
 ```bash
 cd /opt/frameselect
-docker compose -f infra/docker-compose.yml build
-docker compose -f infra/docker-compose.yml up -d
-docker compose -f infra/docker-compose.yml ps
-docker compose -f infra/docker-compose.yml logs --tail=100 web worker
+docker compose --env-file .env.production -f infra/docker-compose.yml build
+docker compose --env-file .env.production -f infra/docker-compose.yml up -d
+docker compose --env-file .env.production -f infra/docker-compose.yml ps
+docker compose --env-file .env.production -f infra/docker-compose.yml logs --tail=100 web worker
 ```
 
 Compose menunggu PostgreSQL/Redis sehat, menjalankan migrasi sebagai owner, lalu memulai web dan worker sebagai user non-root. Container web tidak mempublikasikan port host.
@@ -47,13 +47,13 @@ Compose menunggu PostgreSQL/Redis sehat, menjalankan migrasi sebagai owner, lalu
 Buat admin pertama satu kali:
 
 ```bash
-docker compose -f infra/docker-compose.yml run --rm worker \
+docker compose --env-file .env.production -f infra/docker-compose.yml run --rm worker \
   pnpm admin:bootstrap admin@domain.tld 'kata-sandi-kuat' 'Nama Admin'
 ```
 
 ## Release dan rollback
 
-Sebelum release: jalankan CI, backup database, build image dengan tag commit, lalu `docker compose up -d`. Jangan mengubah migration yang sudah diterapkan. Rollback aplikasi memakai tag image sebelumnya. Jika migration tidak backward-compatible, gunakan migration perbaikan baru; restore database hanya untuk insiden data.
+Sebelum release: jalankan CI, backup database, build image dengan tag commit, lalu `docker compose --env-file .env.production -f infra/docker-compose.yml up -d`. Jangan mengubah migration yang sudah diterapkan. Rollback aplikasi memakai tag image sebelumnya. Jika migration tidak backward-compatible, gunakan migration perbaikan baru; restore database hanya untuk insiden data.
 
 ## Backup
 

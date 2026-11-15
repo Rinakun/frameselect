@@ -84,10 +84,23 @@ Kerjakan bagian ini sebelum mengisi nilai akhir environment atau menjalankan apl
    Secret Access Key, serta Account ID dan endpoint S3. Pada bucket backup, buat lifecycle prefix
    `daily/` hapus setelah 7 hari, `weekly/` setelah 28 hari. Jangan pasang aturan penghapusan serupa
    pada bucket media; lifecycle aplikasi mengurusnya. Atur alert penggunaan sesuai [operasi](operations.md#layanan-eksternal).
-3. **Google Cloud:** buat project, aktifkan Google Drive API, lalu buat API key. Di API restrictions,
-   pilih hanya Google Drive API; di Application restrictions, pilih IP addresses dan IP egress publik
-   VPS yang benar (termasuk IPv6 jika dipakai). Jangan batasi ke domain browser. Folder sumber studio
-   perlu akses “Anyone with the link”; jangan memakai scraping atau menyimpan file original.
+3. **Google Cloud (service account Drive):**
+   1. Buat atau pilih project, lalu APIs & Services → Library → aktifkan **Google Drive API**.
+   2. IAM & Admin → Service Accounts → **Create service account** (mis. `frameselect-drive-importer`).
+      Lewati langkah pemberian role: **tidak perlu project role apa pun**; akses berasal dari folder
+      yang dibagikan studio.
+   3. Buka service account → tab **Keys** → Add key → Create new key → **JSON**. Simpan file di luar
+      repo (mis. `/root/frameselect-sa.json` mode 0600), jangan commit, lalu hapus salinan lain.
+   4. Encode satu baris untuk `.env.production`: `base64 -w0 /root/frameselect-sa.json` (macOS:
+      `base64 -i key.json | tr -d '\n'`). Isi hasilnya ke `GOOGLE_SERVICE_ACCOUNT_KEY_B64`. Web dan worker
+      membaca nilai ini lewat `env_file` Compose yang sudah ada.
+   5. Catat email service account (`...@<project>.iam.gserviceaccount.com`). Studio membagikan folder ke
+      email ini sebagai **Viewer**; halaman buat galeri menampilkannya otomatis.
+   6. Uji: buat galeri dari folder yang dibagikan, pastikan impor berjalan; log worker menulis
+      `drive_auth` dengan `mode: service_account`.
+   7. Opsional (fallback dev saja): API key Drive dengan API restriction Google Drive API dan IP VPS.
+      Bila service account dikonfigurasi, API key tidak dipakai. Jangan memakai scraping atau menyimpan
+      file original.
 4. **Turnstile:** buat widget untuk hostname aplikasi production; isi site key publik dan secret key
    server. Jangan pakai test key untuk production.
 5. **Resend:** tambah domain pengirim, pasang DNS verifikasi yang diminta (SPF/DKIM dan kebijakan DMARC),
@@ -121,7 +134,10 @@ gunakan tanda kutip, misalnya `EMAIL_FROM="Frameselect <noreply@example.com>"`.
 | `REDIS_URL` | `redis://:PASSWORD_REDIS@redis:6379`, sama dengan `REDIS_PASSWORD`; Compose harus sudah mendukung autentikasi ini. |
 | `REDIS_PASSWORD` | Password Redis acak independen dari `openssl rand -hex 32`; tambahkan bila template belum memuatnya. |
 | `MEDIA_WORKER_CONCURRENCY` | `1` untuk VPS awal. |
-| `GOOGLE_DRIVE_API_KEY` | Key Drive API yang telah dibatasi ke API dan IP VPS pada langkah 4. |
+| `GOOGLE_SERVICE_ACCOUNT_KEY_B64` | Base64 satu baris dari key JSON service account (langkah 4.3). Wajib untuk production. |
+| `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | Kosong di production (dipakai untuk development lokal: path ke file key di luar repo). Jika keduanya diisi, B64 yang dipakai. |
+| `GOOGLE_DRIVE_API_KEY` | Opsional; kosong bila service account dipakai. Hanya fallback bila service account tidak dikonfigurasi. |
+| `DRIVE_DOWNLOAD_PACE_MS` | `200` (jeda antar unduhan Drive di worker). |
 | `R2_ACCOUNT_ID` | Account ID di dashboard Cloudflare R2. |
 | `R2_ACCESS_KEY_ID` | Access Key ID token S3 R2 untuk bucket media dan backup. |
 | `R2_SECRET_ACCESS_KEY` | Secret Access Key dari token yang sama; bukan API token Cloudflare umum. |

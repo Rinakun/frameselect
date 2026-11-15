@@ -59,6 +59,11 @@ export default async function GalleryDetailPage({ params }: { params: Promise<{ 
       <p className="mt-3 text-xs text-amber-900/60">Worker memproses satu original pada satu waktu. Halaman dapat ditutup.</p>
     </section>}
 
+    {data.gallery.status === "FAILED" && data.gallery.lastImportError && <section role="alert" className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-6">
+      <p className="text-sm font-bold text-red-900">Impor belum selesai</p>
+      <p className="mt-2 text-sm leading-6 text-red-900/80">{data.gallery.lastImportError}</p>
+    </section>}
+
     <div className="mt-8 grid gap-6 lg:grid-cols-[1fr_.8fr]">
       <section className="rounded-2xl border border-[#173e2f]/10 bg-white p-6">
         <div className="flex items-center justify-between">

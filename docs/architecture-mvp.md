@@ -36,6 +36,25 @@ Google Drive hanya sumber ingest. Worker membaca file level teratas melalui Driv
 
 Object key bersifat immutable: `tenant/{tenantId}/gallery/{galleryId}/{photoId}/{checksum}/{variant}.webp`. R2 private; edge worker memeriksa cookie HMAC, gallery ID pada key, origin, dan expiry sebelum membuka object. Cache hanya diperiksa setelah otorisasi berhasil.
 
+### Akses Google Drive
+
+- **Service account (utama).** Worker dan web (validasi folder saat galeri dibuat) mengautentikasi sebagai service account Google: JWT RS256 ditandatangani sendiri dengan `node:crypto` (scope `drive.readonly`) ditukar di `https://oauth2.googleapis.com/token`. Access token di-cache sampai ±1 menit sebelum kedaluwarsa dan diperbarui sekali bila Drive membalas `401`. Kredensial dibaca dari `GOOGLE_SERVICE_ACCOUNT_KEY_B64` (production) atau `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` (lokal). Kode bersama ada di `@frameselect/core/google-drive`.
+- Studio membagikan folder ke email service account sebagai **Viewer**; folder tidak perlu publik. Halaman buat galeri menampilkan email tersebut (dibaca server-side; key tidak pernah dikirim ke browser). Folder di shared drive didukung (`supportsAllDrives`).
+- **API key (fallback dev).** Bila service account tidak dikonfigurasi, `GOOGLE_DRIVE_API_KEY` dipakai dan folder harus “Anyone with the link”. Header `X-Goog-Drive-Resource-Keys` tetap dikirim di kedua mode.
+- Sebelum listing, worker membaca metadata folder: folder yang tidak dibagikan ke service account menghasilkan `404 notFound` (listing sendiri akan mengembalikan daftar kosong).
+
+### Throttling dan circuit breaker
+
+| Respons Drive | Klasifikasi | Perilaku |
+|---|---|---|
+| `429`, `403` dengan `rateLimitExceeded` / `userRateLimitExceeded` / `downloadQuotaExceeded`, halaman HTML “automated queries” / “unusual traffic” | throttled | backoff eksponensial + jitter (4 s, 8 s; ≥ `Retry-After`), maks 3 percobaan per request |
+| `404 notFound`, `403 insufficientFilePermissions` | not shared | impor berhenti, `last_import_error`: folder harus dibagikan ke `<email service account>` sebagai Viewer |
+| `401` | auth | token diperbarui sekali, lalu gagal sebagai error autentikasi |
+| 5xx / jaringan / Sharp / R2 | transient | retry 3× dengan backoff pendek (0,5 s, 1 s) |
+| 4xx lain (mis. `cannotDownloadFile`), file >25 MB / >60 MP | permanen | foto `failed`, tidak di-retry |
+
+Circuit breaker berlaku per job impor: setelah 6 respons throttled **berturut-turut** (lintas foto) atau `Retry-After` > 60 s, worker berhenti memanggil Drive. Foto yang sudah `ready` tetap tersimpan, foto yang sedang diproses kembali `pending`, galeri menjadi `FAILED` dengan `last_import_error` berbahasa Indonesia, event `IMPORT_THROTTLED` dicatat, dan impor ulang otomatis dijadwalkan lewat `outbox_events.available_at` (15, 30, lalu 60 menit; maksimal 3 kali, setelah itu studio menyinkronkan ulang manual). Job otomatis dilewati bila galeri sudah tidak `FAILED` (mis. studio sudah resync). Resync idempotent: foto dengan checksum sama dan status `ready` tidak diunduh ulang. Jeda antar unduhan diatur `DRIVE_DOWNLOAD_PACE_MS` (default 200 ms).
+
 ## Konsistensi pilihan
 
 Autosave mengirim batch dengan `Idempotency-Key` dan `If-Match`. Database mengunci row galeri (`FOR UPDATE`), membandingkan revision, meng-upsert feedback, menghitung pilihan dalam transaction, lalu menaikkan revision. Kelebihan kuota dan konflik lintas tab menghasilkan `409` tanpa partial commit.

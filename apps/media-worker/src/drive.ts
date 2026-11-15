@@ -1,10 +1,75 @@
 import { AppError, naturalCompare } from "@frameselect/core";
+import { classifyDriveResponse, driveFetch, driveNotSharedMessage, getDriveAuth, getServiceAccountEmail, type DriveAuth } from "@frameselect/core/google-drive";
 import { MAX_GALLERY_PHOTOS } from "@frameselect/contracts";
+import { DriveCircuitBreaker, DriveThrottledError } from "./drive-throttle";
 
 export type DriveFile={id:string;name:string;mimeType:string;size?:string;modifiedTime:string;md5Checksum?:string;resourceKey?:string;imageMediaMetadata?:{width?:number;height?:number}};
 const supported=new Set(["image/jpeg","image/png","image/webp"]);
-function key(){const value=process.env.GOOGLE_DRIVE_API_KEY;if(!value)throw new Error("GOOGLE_DRIVE_API_KEY belum dikonfigurasi");return value}
+const FILES_API="https://www.googleapis.com/drive/v3/files";
 
-export async function listFolder(folderId:string,resourceKey?:string|null):Promise<{images:DriveFile[];ignoredFolders:number;ignoredFiles:number}>{const files:DriveFile[]=[];let pageToken:string|undefined;do{const params=new URLSearchParams({key:key(),q:`'${folderId.replaceAll("'","\\'")}' in parents and trashed = false`,pageSize:"1000",fields:"nextPageToken,files(id,name,mimeType,size,modifiedTime,md5Checksum,resourceKey,imageMediaMetadata(width,height))",orderBy:"name_natural"});if(pageToken)params.set("pageToken",pageToken);const response=await fetch(`https://www.googleapis.com/drive/v3/files?${params}`,{headers:resourceKey?{"X-Goog-Drive-Resource-Keys":`${folderId}/${resourceKey}`} : undefined});if(!response.ok)throw new AppError("DRIVE_LIST_FAILED",`Drive API mengembalikan ${response.status}`,response.status===403||response.status===429?429:502);const body=await response.json() as {files:DriveFile[];nextPageToken?:string};files.push(...body.files);pageToken=body.nextPageToken}while(pageToken);const images=files.filter(file=>supported.has(file.mimeType)).sort((a,b)=>naturalCompare(a.name,b.name)).slice(0,MAX_GALLERY_PHOTOS);return {images,ignoredFolders:files.filter(file=>file.mimeType==="application/vnd.google-apps.folder").length,ignoredFiles:files.length-images.length-files.filter(file=>file.mimeType==="application/vnd.google-apps.folder").length}}
+function auth(): DriveAuth {
+  let value: DriveAuth | null;
+  try { value = getDriveAuth(); }
+  catch (error) { throw new AppError("DRIVE_NOT_CONFIGURED", error instanceof Error ? error.message : "Kredensial Google Drive tidak valid", 500); }
+  if (!value) throw new AppError("DRIVE_NOT_CONFIGURED", "Google Drive belum dikonfigurasi (GOOGLE_SERVICE_ACCOUNT_KEY_* atau GOOGLE_DRIVE_API_KEY)", 500);
+  return value;
+}
 
-export async function downloadDriveFile(fileId:string,resourceKey?:string):Promise<Response>{const params=new URLSearchParams({key:key(),alt:"media",supportsAllDrives:"true"});if(resourceKey)params.set("resourceKey",resourceKey);const response=await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?${params}`,{headers:resourceKey?{"X-Goog-Drive-Resource-Keys":`${fileId}/${resourceKey}`} : undefined});if(!response.ok)throw new AppError("DRIVE_DOWNLOAD_FAILED",`Unduhan Drive gagal (${response.status})`,response.status===403||response.status===429?429:502);return response}
+/** Logs which credential the worker uses. The client email is not secret; the key never leaves memory. */
+export function describeDriveAuth(): { mode: "service_account" | "api_key" | "none"; clientEmail?: string; error?: string } {
+  try {
+    const value = getDriveAuth();
+    if (!value) return { mode: "none" };
+    return value.kind === "service_account" ? { mode: "service_account", clientEmail: value.provider.clientEmail } : { mode: "api_key" };
+  } catch (error) {
+    return { mode: "none", error: error instanceof Error ? error.message : "invalid credentials" };
+  }
+}
+
+function resourceKeyHeaders(id: string, resourceKey?: string | null): Record<string, string> | undefined {
+  return resourceKey ? { "X-Goog-Drive-Resource-Keys": `${id}/${resourceKey}` } : undefined;
+}
+
+/** Converts a non-OK Drive response into a typed error the circuit breaker understands. */
+export async function driveError(response: Response, code: string, label: string): Promise<never> {
+  const failure = await classifyDriveResponse(response);
+  if (failure.kind === "throttled") throw new DriveThrottledError(failure.status, failure.reason ?? "throttled", failure.retryAfterMs);
+  if (failure.kind === "not_shared") throw new AppError("DRIVE_NOT_SHARED", driveNotSharedMessage(getServiceAccountEmail()), 422, { status: failure.status, reason: failure.reason });
+  if (failure.kind === "auth") throw new AppError("DRIVE_AUTH_FAILED", "Autentikasi Google Drive ditolak", 502, { status: failure.status });
+  throw new AppError(code, `${label} (${failure.status}${failure.reason ? ` ${failure.reason}` : ""})`, failure.status >= 500 ? 502 : 422, { status: failure.status, reason: failure.reason });
+}
+
+export async function listFolder(folderId:string,resourceKey?:string|null,breaker=new DriveCircuitBreaker()):Promise<{images:DriveFile[];ignoredFolders:number;ignoredFiles:number}>{
+  const credentials=auth();
+  // files.list on a folder the service account cannot see returns 200 with no files, so check the folder first.
+  await breaker.execute(async()=>{
+    const url=new URL(`${FILES_API}/${encodeURIComponent(folderId)}`);
+    url.search=new URLSearchParams({fields:"id,mimeType",supportsAllDrives:"true"}).toString();
+    const response=await driveFetch(url,credentials,{headers:resourceKeyHeaders(folderId,resourceKey)});
+    if(!response.ok)await driveError(response,"DRIVE_LIST_FAILED","Folder Drive gagal dibaca");
+    const folder=await response.json() as {mimeType?:string};
+    if(folder.mimeType!=="application/vnd.google-apps.folder")throw new AppError("DRIVE_NOT_A_FOLDER","Tautan harus menuju folder Google Drive",422);
+  });
+  const files:DriveFile[]=[];let pageToken:string|undefined;
+  do{
+    const params=new URLSearchParams({q:`'${folderId.replaceAll("'","\\'")}' in parents and trashed = false`,pageSize:"1000",fields:"nextPageToken,files(id,name,mimeType,size,modifiedTime,md5Checksum,resourceKey,imageMediaMetadata(width,height))",orderBy:"name_natural",supportsAllDrives:"true",includeItemsFromAllDrives:"true"});
+    if(pageToken)params.set("pageToken",pageToken);
+    const url=new URL(FILES_API);url.search=params.toString();
+    const body=await breaker.execute(async()=>{const response=await driveFetch(url,credentials,{headers:resourceKeyHeaders(folderId,resourceKey)});if(!response.ok)await driveError(response,"DRIVE_LIST_FAILED","Drive API mengembalikan error");return await response.json() as {files:DriveFile[];nextPageToken?:string}});
+    files.push(...body.files);pageToken=body.nextPageToken;
+  }while(pageToken);
+  const images=files.filter(file=>supported.has(file.mimeType)).sort((a,b)=>naturalCompare(a.name,b.name)).slice(0,MAX_GALLERY_PHOTOS);
+  const folders=files.filter(file=>file.mimeType==="application/vnd.google-apps.folder").length;
+  return {images,ignoredFolders:folders,ignoredFiles:files.length-images.length-folders};
+}
+
+export async function downloadDriveFile(fileId:string,resourceKey?:string):Promise<Response>{
+  const credentials=auth();
+  const params=new URLSearchParams({alt:"media",supportsAllDrives:"true"});
+  // API-key requests need the resourceKey parameter; the header covers both modes.
+  if(resourceKey&&credentials.kind==="api_key")params.set("resourceKey",resourceKey);
+  const url=new URL(`${FILES_API}/${encodeURIComponent(fileId)}`);url.search=params.toString();
+  const response=await driveFetch(url,credentials,{headers:resourceKeyHeaders(fileId,resourceKey)});
+  if(!response.ok)await driveError(response,"DRIVE_DOWNLOAD_FAILED","Unduhan Drive gagal");
+  return response;
+}

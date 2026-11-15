@@ -2,7 +2,7 @@
 
 ## Aset utama
 
-Foto klien, pilihan/komentar, PII galeri, kredensial studio, tenant boundary, API key Drive, credential R2, signing secret, dan backup.
+Foto klien, pilihan/komentar, PII galeri, kredensial studio, tenant boundary, key JSON service account Google (dan API key Drive fallback), credential R2, signing secret, dan backup.
 
 ## Ancaman dan kontrol
 
@@ -19,10 +19,15 @@ Foto klien, pilihan/komentar, PII galeri, kredensial studio, tenant boundary, AP
 | Secret/log leak | env root-only, log terstruktur, tidak mencatat PIN/token/Drive URL |
 | Queue loss | transactional outbox; Redis bukan source of truth |
 | Original tertinggal | streaming Drive→Sharp→R2; tidak ditulis ke disk/storage |
+| Kebocoran key service account | key hanya di env (`GOOGLE_SERVICE_ACCOUNT_KEY_B64`) atau file di luar repo; tidak dicatat di log/error; scope `drive.readonly`; tanpa IAM role project; hanya email service account yang ditampilkan ke studio |
+| Diblokir anti-abuse Google | autentikasi service account, klasifikasi 429/403 rate-limit/halaman HTML, backoff + jitter, `Retry-After`, circuit breaker per impor, retry otomatis terbatas via outbox |
 
 ## Asumsi tersisa
 
-- Folder “Anyone with the link” dapat diakses siapa pun yang memperoleh link di luar Frameselect.
+- Dengan service account, folder cukup dibagikan ke satu email sebagai Viewer. Folder “Anyone with the link” (mode fallback API key, atau bila studio tetap membuatnya publik) dapat diakses siapa pun yang memperoleh link di luar Frameselect.
+- Satu service account membaca folder **semua** tenant. Isolasi antar tenant bergantung pada folder ID yang tersimpan per galeri (dari input studio yang terautentikasi), bukan pada izin Drive: studio A secara teknis bisa memasukkan URL folder studio B yang juga dibagikan ke service account. Folder ID tidak pernah dikirim ke klien galeri, tetapi risiko ini tetap ada sampai ada verifikasi kepemilikan folder.
+- Key service account yang bocor memberi akses baca ke semua folder yang dibagikan ke email tersebut sampai key dicabut. Rotasi: buat key baru, perbarui `.env.production`, restart web+worker, hapus key lama di Google Cloud.
+- Kuota/throttling Google tetap dapat menunda impor; circuit breaker hanya mencegah memperparah blokir.
 - Single VPS adalah single point of failure. Backup memberi RPO 24 jam, bukan high availability.
 - Compromise host/owner database berada di luar perlindungan RLS.
 
@@ -32,5 +37,5 @@ Foto klien, pilihan/komentar, PII galeri, kredensial studio, tenant boundary, AP
 - Verifikasi cookie produksi `Secure`, `HttpOnly`, `SameSite=Lax`.
 - Uji rate limit per IP dan aggregate gallery.
 - Pastikan API publik tidak mengembalikan Drive ID/URL atau original.
-- Cari PIN, token, dan URL Drive pada log.
+- Cari PIN, token, URL Drive, dan isi key service account (`PRIVATE KEY`) pada log.
 - Putar seluruh secret setelah latihan incident response.

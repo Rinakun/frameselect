@@ -1,36 +1,35 @@
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, count, eq, notInArray } from "drizzle-orm";
 import { MAX_FILE_BYTES, MAX_IMAGE_PIXELS } from "@frameselect/contracts";
 import { AppError } from "@frameselect/core";
-import { galleries, galleryEvents, galleryPhotos } from "@frameselect/db/schema";
+import { galleries, galleryEvents, galleryPhotos, outboxEvents } from "@frameselect/db/schema";
 import { withTenant } from "@frameselect/db";
 import { listFolder } from "./drive";
+import { autoRetryDelayMs, DriveCircuitBreaker, DriveCircuitOpenError, DriveThrottledError, MAX_AUTO_RETRIES, readDriveRetryPolicy, throttledImportMessage } from "./drive-throttle";
 import { processPhoto } from "./media";
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const log = (level: "info" | "warn" | "error", event: string, fields: Record<string, unknown>) =>
+  console[level](JSON.stringify({ level, event, ...fields }));
 
-async function retry<T>(operation: () => Promise<T>, onRetry: (attempt: number, error: unknown) => Promise<void>): Promise<T> {
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    try { return await operation(); }
-    catch (error) {
-      lastError = error;
-      if (attempt < 3) {
-        await onRetry(attempt, error);
-        await sleep(500 * 2 ** (attempt - 1) + Math.floor(Math.random() * 350));
-      }
-    }
-  }
-  throw lastError;
-}
-
-export async function importGallery(data: { tenantId: string; galleryId: string }) {
+export async function importGallery(data: { tenantId: string; galleryId: string; autoRetry?: number }) {
   const gallery = await withTenant(data.tenantId, async (tx) =>
     (await tx.select().from(galleries).where(and(eq(galleries.id, data.galleryId), eq(galleries.tenantId, data.tenantId))).limit(1))[0],
   );
   if (!gallery) throw new AppError("GALLERY_NOT_FOUND", "Galeri tidak ditemukan", 404);
+  const autoRetry = Number(data.autoRetry ?? 0);
+  // A scheduled retry only resumes a gallery still waiting on Drive throttling; a manual
+  // resync, publish, expiry or delete in the meantime supersedes it.
+  if (autoRetry > 0 && gallery.status !== "FAILED") {
+    log("info", "import_auto_retry_skipped", { galleryId: gallery.id, status: gallery.status });
+    return { skipped: true };
+  }
+
+  const breaker = new DriveCircuitBreaker(readDriveRetryPolicy());
+  const startedAt = Date.now();
+  let downloads = 0;
+  let failed = 0;
 
   try {
-    const listing = await listFolder(gallery.driveFolderId, gallery.driveResourceKey);
+    const listing = await listFolder(gallery.driveFolderId, gallery.driveResourceKey, breaker);
     const driveIds = listing.images.map((file) => file.id);
 
     await withTenant(data.tenantId, async (tx) => {
@@ -45,7 +44,6 @@ export async function importGallery(data: { tenantId: string; galleryId: string 
     });
 
     let processed = 0;
-    let failed = 0;
 
     for (const [index, file] of listing.images.entries()) {
       const size = Number(file.size ?? 0);
@@ -75,13 +73,24 @@ export async function importGallery(data: { tenantId: string; galleryId: string 
           if (size > MAX_FILE_BYTES) throw new AppError("FILE_TOO_LARGE", "File melebihi 25 MB", 422);
           if (pixels > MAX_IMAGE_PIXELS) throw new AppError("IMAGE_TOO_LARGE", "Foto melebihi 60 megapiksel", 422);
           await withTenant(data.tenantId, (tx) => tx.update(galleryPhotos).set({ status: "processing" }).where(eq(galleryPhotos.id, prepared.photo!.id)));
-          await retry(
+          if (downloads > 0) await breaker.pace();
+          downloads += 1;
+          await breaker.execute(
             () => processPhoto({ tenantId: data.tenantId, galleryId: gallery.id, photoId: prepared.photo!.id, file, checksum }),
-            (attempt, error) => withTenant(data.tenantId, (tx) => tx.update(galleryPhotos).set({ retryCount: attempt, errorMessage: String(error) }).where(eq(galleryPhotos.id, prepared.photo!.id))).then(() => undefined),
+            async (attempt, error, delayMs) => {
+              if (error instanceof DriveThrottledError) log("warn", "drive_throttled", { galleryId: gallery.id, photoIndex: index, attempt, delayMs, status: error.httpStatus, reason: error.reason });
+              await withTenant(data.tenantId, (tx) => tx.update(galleryPhotos).set({ retryCount: attempt, errorMessage: String(error) }).where(eq(galleryPhotos.id, prepared.photo!.id)));
+            },
           );
           await withTenant(data.tenantId, (tx) => tx.update(galleryPhotos).set({ status: "ready", errorCode: null, errorMessage: null }).where(eq(galleryPhotos.id, prepared.photo!.id)));
           processed += 1;
         } catch (error) {
+          // Stop the whole import: Drive is blocking us, or the folder is no longer shared.
+          // The photo goes back to pending so a later resync picks it up again.
+          if (error instanceof DriveCircuitOpenError || (error instanceof AppError && error.code === "DRIVE_NOT_SHARED")) {
+            await withTenant(data.tenantId, (tx) => tx.update(galleryPhotos).set({ status: "pending", errorCode: error.code, errorMessage: error.message }).where(eq(galleryPhotos.id, prepared.photo!.id)));
+            throw error;
+          }
           failed += 1;
           await withTenant(data.tenantId, (tx) => tx.update(galleryPhotos).set({ status: "failed", errorCode: error instanceof AppError ? error.code : "PROCESSING_FAILED", errorMessage: error instanceof Error ? error.message : "Gagal memproses foto", retryCount: 3 }).where(eq(galleryPhotos.id, prepared.photo!.id)));
         }
@@ -90,16 +99,41 @@ export async function importGallery(data: { tenantId: string; galleryId: string 
       await withTenant(data.tenantId, (tx) => tx.update(galleries).set({ processedCount: processed, failedCount: failed }).where(eq(galleries.id, gallery.id)));
     }
 
+    log("info", "import_finished", { galleryId: gallery.id, total: listing.images.length, processed, failed, downloads, throttleEvents: breaker.throttleEvents, durationMs: Date.now() - startedAt });
     const finalStatus = processed > 0 ? "READY" : "FAILED";
     await withTenant(data.tenantId, async (tx) => {
       await tx.update(galleries).set({ status: finalStatus, processedCount: processed, failedCount: failed, lastImportError: processed ? null : "Tidak ada foto yang berhasil diproses" }).where(eq(galleries.id, gallery.id));
       await tx.insert(galleryEvents).values({ tenantId: data.tenantId, galleryId: data.galleryId, type: "IMPORT_COMPLETED", actor: "system", metadata: { processed, failed, total: listing.images.length } });
     });
   } catch (error) {
+    if (error instanceof DriveCircuitOpenError) {
+      await deferThrottledImport({ tenantId: data.tenantId, galleryId: gallery.id, autoRetry, failed, error });
+      log("warn", "import_throttled", { galleryId: gallery.id, downloads, throttleEvents: error.throttleEvents, autoRetry, durationMs: Date.now() - startedAt });
+      return { throttled: true };
+    }
     await withTenant(data.tenantId, async (tx) => {
       await tx.update(galleries).set({ status: "FAILED", lastImportError: error instanceof Error ? error.message : "Import gagal" }).where(eq(galleries.id, gallery.id));
       await tx.insert(galleryEvents).values({ tenantId: data.tenantId, galleryId: data.galleryId, type: "IMPORT_FAILED", actor: "system", metadata: { code: error instanceof AppError ? error.code : "UNKNOWN" } });
     });
     throw error;
   }
+}
+
+/**
+ * Leaves the gallery retriable after the circuit breaker opened: imported photos stay,
+ * the photographer sees an Indonesian explanation, and a delayed re-import is queued
+ * through the outbox (bounded by MAX_AUTO_RETRIES). Resync skips photos already ready.
+ */
+async function deferThrottledImport(input: { tenantId: string; galleryId: string; autoRetry: number; failed: number; error: DriveCircuitOpenError }) {
+  const willRetry = input.autoRetry < MAX_AUTO_RETRIES;
+  const delayMs = autoRetryDelayMs(input.autoRetry, input.error.retryAfterMs);
+  const retryAt = new Date(Date.now() + delayMs);
+  await withTenant(input.tenantId, async (tx) => {
+    const [ready] = await tx.select({ value: count() }).from(galleryPhotos).where(and(eq(galleryPhotos.galleryId, input.galleryId), eq(galleryPhotos.status, "ready"), eq(galleryPhotos.available, true)));
+    await tx.update(galleries).set({ status: "FAILED", processedCount: ready?.value ?? 0, failedCount: input.failed, lastImportError: throttledImportMessage(willRetry, delayMs) }).where(eq(galleries.id, input.galleryId));
+    await tx.insert(galleryEvents).values({ tenantId: input.tenantId, galleryId: input.galleryId, type: "IMPORT_THROTTLED", actor: "system", metadata: { throttleEvents: input.error.throttleEvents, autoRetry: input.autoRetry, retryAt: willRetry ? retryAt.toISOString() : null } });
+    if (willRetry) {
+      await tx.insert(outboxEvents).values({ tenantId: input.tenantId, aggregateId: input.galleryId, type: "gallery.import", payload: { galleryId: input.galleryId, tenantId: input.tenantId, autoRetry: input.autoRetry + 1 }, availableAt: retryAt });
+    }
+  });
 }

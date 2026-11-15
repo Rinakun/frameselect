@@ -2,7 +2,7 @@
 
 ## Otomatis
 
-- Unit: URL Drive, token/cookie HMAC, natural sorting, expiry, object key, PIN/validation.
+- Unit: URL Drive, token/cookie HMAC, natural sorting, expiry, object key, PIN/validation, JWT service account + cache token, klasifikasi error Drive (429/403/HTML/not shared), backoff dan circuit breaker (`packages/core`, `apps/media-worker`).
 - Integration: RLS antar tenant, membership, quota transaction, stale revision, idempotency, outbox recovery, rate limit, lifecycle.
 - E2E: admin tenant → owner invite → studio create/import/publish → klien PIN/pilih/komentar/submit → studio review/unlock.
 - Security: CSRF, cookie flags, brute force, enumeration, XSS, injection, media lintas galeri, R2 tanpa cookie.
@@ -35,7 +35,8 @@ Menjalankan alur inti dari database kosong di mesin lokal (tanpa Resend; Turnsti
    - `POST /api/auth/sign-in/email` sebagai admin platform → `POST /api/v1/admin/tenants`.
    - Ambil tautan undangan dari log web (`[email skipped] ... link:`) → `POST /api/v1/invitations/:token/accept` → sign-in sebagai owner.
    - `POST /api/v1/galleries` dengan URL folder Drive → `POST /api/v1/galleries/:id/import` (menulis baris `outbox_events`; worker mengambilnya dalam ≤5 detik).
-   - Tanpa `GOOGLE_DRIVE_API_KEY` worker harus gagal rapi: tiga percobaan, galeri `FAILED` dengan `last_import_error`, tanpa crash loop.
+   - Tanpa kredensial Drive (`GOOGLE_SERVICE_ACCOUNT_KEY_*` dan `GOOGLE_DRIVE_API_KEY` kosong) worker harus gagal rapi: galeri `FAILED` dengan `last_import_error`, tanpa crash loop.
+   - Service account: isi `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` dengan path key JSON di luar repo dan bagikan folder uji ke email service account sebagai Viewer. Log worker `drive_auth` harus `mode: service_account`. Folder yang tidak dibagikan harus ditolak saat membuat galeri dan saat impor dengan pesan yang menyebut email service account.
    - Dengan key dan folder publik: tunggu `READY`, `publish`, lalu sisi klien `verify-pin` → `photos` → `feedback` (`Idempotency-Key` + `If-Match`) → `submit`.
    - Isolasi tenant: owner tenant lain harus menerima `404 NOT_FOUND` untuk semua endpoint `/galleries/:id`.
-   - Catatan: mengunduh ratusan file besar dari satu IP lewat API key bisa memicu blokir anti-abuse Google (403 dengan halaman "unusual traffic"); import lokal berhenti pada ±90 foto/±6 MB per foto. Uji Drive `403/429` di bagian Operasional sebelum pilot.
+   - Catatan: mengunduh ratusan file besar dari satu IP lewat API key anonim memicu blokir anti-abuse Google (403 dengan halaman "unusual traffic"); import lokal berhenti pada ±90 foto/±6 MB per foto. Gunakan service account. Bila tetap di-throttle, worker berhenti (circuit breaker), galeri `FAILED` dengan pesan “Google membatasi unduhan …”, event `IMPORT_THROTTLED`, dan impor ulang otomatis terjadwal di `outbox_events`; resync berikutnya tidak mengunduh ulang foto yang sudah `ready`.

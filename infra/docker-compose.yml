@@ -71,6 +71,10 @@ services:
     build:
       context: ..
       dockerfile: infra/Dockerfile.web
+      args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:?NEXT_PUBLIC_APP_URL wajib diisi saat build}
+        NEXT_PUBLIC_MEDIA_URL: ${NEXT_PUBLIC_MEDIA_URL:?NEXT_PUBLIC_MEDIA_URL wajib diisi saat build}
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
     restart: unless-stopped
     env_file: ../.env.production
     environment:
@@ -111,7 +115,7 @@ services:
       retries: 5
     mem_limit: 2g
     cpus: 1.0
-    networks: [backend]
+    networks: [backend, egress]
     logging: *default-logging
 
   cloudflared:
@@ -133,4 +137,6 @@ volumes:
 networks:
   backend:
     internal: true
+  egress:
+    internal: false
   tunnel:

@@ -44,6 +44,10 @@ docker compose --env-file .env.production -f infra/docker-compose.yml logs --tai
 
 Compose menunggu PostgreSQL/Redis sehat, menjalankan migrasi sebagai owner, lalu memulai web dan worker sebagai user non-root. Container web tidak mempublikasikan port host.
 
+`NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_MEDIA_URL`, dan `NEXT_PUBLIC_TURNSTILE_SITE_KEY` diteruskan dari `.env.production` sebagai build args dan ditanam ke image web saat build Next.js. Dua URL wajib diisi; site key Turnstile boleh kosong jika tidak digunakan. Setelah mengubah nilai tersebut, build ulang image web dan buat ulang containernya; mengganti environment runtime saja tidak cukup.
+
+Network `backend` tetap internal untuk PostgreSQL, Redis, dan migrasi. Worker juga terhubung ke network `egress` agar dapat mengakses Google Drive API dan R2 tanpa mempublikasikan port host; hanya worker yang menggunakan network ini.
+
 Buat admin pertama satu kali:
 
 ```bash

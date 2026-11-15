@@ -169,12 +169,12 @@ Endpoint health sendiri tidak membuktikan akses object; uji foto berizin setelah
 
 ## 7. Build dan jalankan Compose
 
-Sebelum build, operator perlu memeriksa dua prasyarat pada kode release: nilai `NEXT_PUBLIC_*`
-harus diteruskan ke tahap build Next.js, dan network worker harus mengizinkan egress ke Drive/R2.
-Pada versi awal, Dockerfile web belum meneruskan variabel public saat build dan worker hanya
-terhubung ke network `internal: true`. **Jangan melanjutkan produksi sebelum perbaikan keduanya
-tersedia**; `.env.production` runtime saja tidak memperbaiki nilai frontend yang dibekukan saat build.
-Pastikan juga release sudah memuat perbaikan Compose `REDIS_PASSWORD` yang dikerjakan terpisah.
+Compose meneruskan `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_MEDIA_URL`, dan
+`NEXT_PUBLIC_TURNSTILE_SITE_KEY` dari `.env.production` ke tahap build Next.js. Dua URL wajib
+diisi; site key boleh kosong jika Turnstile tidak digunakan. Nilai ini dibekukan saat build:
+setelah mengubahnya, build ulang image web dan buat ulang containernya. Mengganti environment
+runtime saja tidak cukup. Worker memakai network `egress` untuk mengakses Drive/R2, sementara
+`backend` tetap internal dan tidak ada port host worker yang dipublikasikan.
 
 Di VPS, masuk shell root agar file 0600 dapat dibaca. Gunakan `--env-file` di **setiap** perintah:
 

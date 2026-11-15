@@ -5,7 +5,8 @@ ENV NODE_ENV=production
 RUN corepack enable && groupadd --system --gid 1001 worker && useradd --system --uid 1001 --gid worker worker
 WORKDIR /app
 COPY --chown=worker:worker . .
-RUN pnpm install --frozen-lockfile=false
+COPY --chown=worker:worker pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
 USER worker
 EXPOSE 4001
 CMD ["pnpm", "--filter", "@frameselect/media-worker", "start"]

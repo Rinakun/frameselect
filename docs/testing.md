@@ -38,3 +38,4 @@ Menjalankan alur inti dari database kosong di mesin lokal (tanpa Resend; Turnsti
    - Tanpa `GOOGLE_DRIVE_API_KEY` worker harus gagal rapi: tiga percobaan, galeri `FAILED` dengan `last_import_error`, tanpa crash loop.
    - Dengan key dan folder publik: tunggu `READY`, `publish`, lalu sisi klien `verify-pin` → `photos` → `feedback` (`Idempotency-Key` + `If-Match`) → `submit`.
    - Isolasi tenant: owner tenant lain harus menerima `404 NOT_FOUND` untuk semua endpoint `/galleries/:id`.
+   - Catatan: mengunduh ratusan file besar dari satu IP lewat API key bisa memicu blokir anti-abuse Google (403 dengan halaman "unusual traffic"); import lokal berhenti pada ±90 foto/±6 MB per foto. Uji Drive `403/429` di bagian Operasional sebelum pilot.

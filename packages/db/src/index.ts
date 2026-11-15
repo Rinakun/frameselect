@@ -11,7 +11,10 @@ type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 const globalForDb = globalThis as unknown as { frameselectPool?: pg.Pool };
 
 function createPool(): pg.Pool {
-  const connectionString = process.env.DATABASE_URL;
+  // `next build` meng-import route handler saat "collect page data" tanpa DATABASE_URL (mis. build Docker).
+  // Pool tidak membuka koneksi sampai query pertama, jadi placeholder aman; runtime tetap fail-fast.
+  const buildPhase = process.env.NEXT_PHASE === "phase-production-build";
+  const connectionString = process.env.DATABASE_URL ?? (buildPhase ? "postgresql://build-placeholder@127.0.0.1:1/build" : undefined);
   if (!connectionString) throw new Error("DATABASE_URL belum dikonfigurasi");
   return new Pool({
     connectionString,

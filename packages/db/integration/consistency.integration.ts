@@ -20,8 +20,8 @@ it("keeps the SQL transaction reproductions tied to reviewed route source", () =
   // Normalize checkout line endings; update fingerprints ONLY after checking the
   // reproduction against the route. This is not an HTTP endpoint test.
   const routes = [
-    ["public/galleries/[token]/feedback/route.ts", "99864154ffaf2fd6808a9b133edf53cf5a565c15a7bcf2f5944cde3eec03622f"],
-    ["galleries/[id]/import/route.ts", "a728b17291ff749d5acf9f6383be0ea6306e8b5edd4371393f277f4573e9e32e"],
+    ["public/galleries/[token]/feedback/route.ts", "bd5ee74af89695d48fb4122881c0cdb9fb9f86db0632df9048e831569cd19099"],
+    ["galleries/[id]/import/route.ts", "2c4d526ed2a7ad47f799391e7428d7ed5ad14972cfa6a7dae070ed9c4bca1f7a"],
   ];
   for (const [path, expected] of routes) {
     const source = readFileSync(new URL(`../../../apps/web/src/app/api/v1/${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -101,22 +101,26 @@ describe("feedback transaction", () => {
     expect(await state()).toMatchObject({ selected_count: 3, max_selections: 3, revision: 3, saves: 3 });
   });
 
-  it("applies eight simultaneous uses of the same Idempotency-Key at most once", async () => {
+  it("applies eight simultaneous uses of the same Idempotency-Key exactly once and replays the rest", async () => {
     const meet = barrier(8);
     const results = await Promise.allSettled(Array.from({ length: 8 }, () => saveFeedback(a.tenant, a.gallery, 0, "concurrent-same", [selected(a.photos[0]!)], meet)));
-    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
-    for (const result of results) if (result.status === "rejected") expect(result.reason).toMatchObject({ code: "STALE_REVISION" });
+    expect(results.every(result => result.status === "fulfilled")).toBe(true);
+    const values = results.map(result => (result as PromiseFulfilledResult<Awaited<ReturnType<typeof saveFeedback>>>).value);
+    expect(values.filter(value => !value.idempotent)).toHaveLength(1);
+    for (const value of values) expect(value).toMatchObject({ revision: 1, selectedCount: 1 });
     expect(await state()).toMatchObject({ revision: 1, saves: 1, selected_count: 1 });
     expect(await saveFeedback(a.tenant, a.gallery, 0, "concurrent-same", [selected(a.photos[0]!)])).toMatchObject({ idempotent: true });
   });
 
-  it.fails("KNOWN BUG: simultaneous duplicate requests should replay successfully after waiting for the gallery lock", async () => {
+  it("replays the first result when simultaneous duplicate requests wait on the gallery lock", async () => {
     const meet = barrier(2);
     const results = await Promise.allSettled(Array.from({ length: 2 }, () => saveFeedback(a.tenant, a.gallery, 0, "duplicate-race", [selected(a.photos[0]!)], meet)));
-    // Existing route reads duplicates BEFORE FOR UPDATE and never checks again.
-    // Assert outside the expectation below in the normal test above that the
-    // cause is STALE_REVISION, not a database/setup error. Fix belongs in apps/web.
     expect(results.every(result => result.status === "fulfilled")).toBe(true);
+    const values = results.map(result => (result as PromiseFulfilledResult<Awaited<ReturnType<typeof saveFeedback>>>).value);
+    expect(values.filter(value => !value.idempotent)).toHaveLength(1);
+    expect(values[0]).toMatchObject({ revision: 1, selectedCount: 1 });
+    expect(values[1]).toMatchObject({ revision: 1, selectedCount: 1 });
+    expect(await state()).toMatchObject({ revision: 1, saves: 1, selected_count: 1 });
   });
 });
 

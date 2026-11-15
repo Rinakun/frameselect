@@ -14,16 +14,23 @@ export class Rejection extends Error {
 export function saveFeedback(tenantId: string, galleryId: string, expectedRevision: number,
   idempotencyKey: string, feedback: Feedback[], afterDuplicate?: () => Promise<void>) {
   return withTenant(tenantId, async tx => {
-    const duplicate = await tx.execute<{ revision: number; selected_count: number }>(sql`select g.revision,
+    const findDuplicate = async () => {
+      const duplicate = await tx.execute<{ revision: number; selected_count: number }>(sql`select g.revision,
       (select count(*)::int from photo_feedback where gallery_id=${galleryId} and selected=true) selected_count
       from gallery_events e join galleries g on g.id=e.gallery_id
       where e.gallery_id=${galleryId} and e.idempotency_key=${idempotencyKey} limit 1`);
-    if (duplicate.rows[0]) return { revision: duplicate.rows[0].revision, selectedCount: duplicate.rows[0].selected_count, idempotent: true };
+      return duplicate.rows[0] ? { revision: duplicate.rows[0].revision, selectedCount: duplicate.rows[0].selected_count, idempotent: true } : null;
+    };
+    const replayed = await findDuplicate();
+    if (replayed) return replayed;
     await afterDuplicate?.();
     const locked = await tx.execute<{ revision: number; max_selections: number; locked_at: Date | null }>(
       sql`select revision,max_selections,locked_at from galleries where id=${galleryId} for update`);
     const gallery = locked.rows[0];
     if (!gallery) throw new Rejection("NOT_FOUND");
+    // Re-check under the row lock: a concurrent request with the same key may have committed while we waited.
+    const replayedUnderLock = await findDuplicate();
+    if (replayedUnderLock) return replayedUnderLock;
     if (gallery.locked_at) throw new Rejection("GALLERY_LOCKED");
     if (gallery.revision !== expectedRevision) throw new Rejection("STALE_REVISION");
     const ids = feedback.map(item => item.photoId);
@@ -49,9 +56,11 @@ export function saveFeedback(tenantId: string, galleryId: string, expectedRevisi
 
 export function requestImport(tenantId: string, galleryId: string, actorId: string, failAfterWrites = false) {
   return withTenant(tenantId, async tx => {
-    const [gallery] = await tx.select().from(galleries).where(and(eq(galleries.id, galleryId), eq(galleries.tenantId, tenantId))).limit(1);
+    const [gallery] = await tx.select().from(galleries).where(and(eq(galleries.id, galleryId), eq(galleries.tenantId, tenantId))).limit(1).for("update");
     if (!gallery) throw new Rejection("NOT_FOUND");
     if (gallery.status === "PROCESSING") throw new Rejection("IMPORT_IN_PROGRESS");
+    if (!["DRAFT", "READY", "FAILED", "OPEN"].includes(gallery.status) || gallery.lockedAt || gallery.submittedAt || gallery.deletedAt || gallery.expiresAt <= new Date())
+      throw new Rejection("GALLERY_NOT_IMPORTABLE");
     await tx.update(galleries).set({ status: "PROCESSING", processedCount: 0, failedCount: 0, lastImportError: null }).where(eq(galleries.id, galleryId));
     const [outbox] = await tx.insert(outboxEvents).values({ tenantId, aggregateId: galleryId, type: "gallery.import", payload: { galleryId, tenantId } }).returning();
     await tx.insert(galleryEvents).values({ tenantId, galleryId, type: gallery.photoCount > 0 ? "RESYNC_REQUESTED" : "IMPORT_REQUESTED",

@@ -6,7 +6,20 @@ settings:
 
 importers:
 
-  .: {}
+  .:
+    devDependencies:
+      '@frameselect/core':
+        specifier: workspace:*
+        version: link:packages/core
+      '@frameselect/db':
+        specifier: workspace:*
+        version: link:packages/db
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@cloudflare/workers-types@4.20260317.1)(@types/pg@8.15.6)(kysely@0.29.7)(pg@8.16.3)
+      tsx:
+        specifier: 4.20.6
+        version: 4.20.6
 
   apps/media-worker:
     dependencies:
@@ -126,6 +139,9 @@ importers:
       typescript:
         specifier: 5.9.3
         version: 5.9.3
+      vitest:
+        specifier: 4.0.18
+        version: 4.0.18(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.6)
 
   packages/contracts:
     dependencies:

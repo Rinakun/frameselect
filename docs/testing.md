@@ -22,3 +22,19 @@ Siapkan dataset berlisensi 100 dan 300 foto, corrupt JPEG, file >25 MB, >60 MP, 
 ## Operasional
 
 Sebelum pilot: uji restore backup, rollback image, expiry/purge, delivery alert, worker/Redis restart, outbox recovery, disk pressure, dan Drive `403/429`.
+
+## Local smoke test
+
+Menjalankan alur inti dari database kosong di mesin lokal (tanpa Resend; Turnstile memakai test key Cloudflare).
+
+1. Salin `.env` (lihat `.env.example`) ke root repo. Biarkan `RESEND_API_KEY` kosong agar tautan undangan/reset dicatat di log web (hanya non-production).
+2. `docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.dev.yml up -d postgres redis` — Postgres/Redis harus terbuka di `127.0.0.1`.
+3. Muat `.env` ke shell lalu jalankan `pnpm db:migrate` dan `pnpm admin:bootstrap <email> '<kata-sandi-min-10>' 'Nama Admin'`. Skrip `pnpm` tidak memuat `.env` sendiri; Next.js hanya membaca `.env*` di `apps/web`, jadi ekspor variabelnya ke environment proses (mis. `process.loadEnvFile('.env')` pada wrapper Node, atau `dotenv`/`direnv`).
+4. Jalankan `pnpm dev` dan `pnpm dev:worker`.
+5. Alur HTTP (kirim `Origin: http://localhost:3000` pada request mutasi):
+   - `POST /api/auth/sign-in/email` sebagai admin platform → `POST /api/v1/admin/tenants`.
+   - Ambil tautan undangan dari log web (`[email skipped] ... link:`) → `POST /api/v1/invitations/:token/accept` → sign-in sebagai owner.
+   - `POST /api/v1/galleries` dengan URL folder Drive → `POST /api/v1/galleries/:id/import` (menulis baris `outbox_events`; worker mengambilnya dalam ≤5 detik).
+   - Tanpa `GOOGLE_DRIVE_API_KEY` worker harus gagal rapi: tiga percobaan, galeri `FAILED` dengan `last_import_error`, tanpa crash loop.
+   - Dengan key dan folder publik: tunggu `READY`, `publish`, lalu sisi klien `verify-pin` → `photos` → `feedback` (`Idempotency-Key` + `If-Match`) → `submit`.
+   - Isolasi tenant: owner tenant lain harus menerima `404 NOT_FOUND` untuk semua endpoint `/galleries/:id`.

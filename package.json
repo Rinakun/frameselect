@@ -2,6 +2,7 @@
   "name": "frameselect",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "packageManager": "pnpm@10.20.0",
   "engines": {
     "node": ">=24.0.0",
@@ -19,5 +20,11 @@
     "db:migrate": "pnpm --filter @frameselect/db migrate",
     "db:seed": "pnpm --filter @frameselect/db seed",
     "admin:bootstrap": "pnpm exec tsx ops/bootstrap-admin.ts"
+  },
+  "devDependencies": {
+    "@frameselect/core": "workspace:*",
+    "@frameselect/db": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "tsx": "4.20.6"
   }
 }

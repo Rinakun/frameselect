@@ -1,9 +1,10 @@
 import type { Queue } from "bullmq";
+import { EXPIRABLE_STATUSES, isGone, PURGE_DELAY_DAYS } from "@frameselect/contracts";
 import { and, eq, inArray, isNotNull, isNull, lt } from "drizzle-orm";
 import { accessSessions, galleries, galleryEvents, outboxEvents, photoFeedback, platformAuditEvents } from "@frameselect/db/schema";
 import { withPlatformAdmin, withTenant } from "@frameselect/db";
 
-export async function expireGalleries(){const expired=await withPlatformAdmin("lifecycle-worker",tx=>tx.select({id:galleries.id,tenantId:galleries.tenantId}).from(galleries).where(and(inArray(galleries.status,["DRAFT","READY","OPEN","FAILED"]),lt(galleries.expiresAt,new Date()),isNull(galleries.deletedAt))).limit(100));for(const gallery of expired){await withTenant(gallery.tenantId,async tx=>{const purgeAt=new Date(Date.now()+30*86_400_000);await tx.update(galleries).set({status:"EXPIRED",lockedAt:new Date()}).where(eq(galleries.id,gallery.id));await tx.insert(galleryEvents).values({tenantId:gallery.tenantId,galleryId:gallery.id,type:"GALLERY_EXPIRED",actor:"system",metadata:{}});await tx.insert(outboxEvents).values({tenantId:gallery.tenantId,aggregateId:gallery.id,type:"gallery.purge",payload:{galleryId:gallery.id},availableAt:purgeAt})})}return expired.length}
+export async function expireGalleries(){const expired=await withPlatformAdmin("lifecycle-worker",tx=>tx.select({id:galleries.id,tenantId:galleries.tenantId}).from(galleries).where(and(inArray(galleries.status,EXPIRABLE_STATUSES),lt(galleries.expiresAt,new Date()),isNull(galleries.deletedAt))).limit(100));for(const gallery of expired){await withTenant(gallery.tenantId,async tx=>{const purgeAt=new Date(Date.now()+PURGE_DELAY_DAYS*86_400_000);await tx.update(galleries).set({status:"EXPIRED",lockedAt:new Date()}).where(eq(galleries.id,gallery.id));await tx.insert(galleryEvents).values({tenantId:gallery.tenantId,galleryId:gallery.id,type:"GALLERY_EXPIRED",actor:"system",metadata:{}});await tx.insert(outboxEvents).values({tenantId:gallery.tenantId,aggregateId:gallery.id,type:"gallery.purge",payload:{galleryId:gallery.id},availableAt:purgeAt})})}return expired.length}
 
 export async function pruneRetainedData(){const now=Date.now();const technicalCutoff=new Date(now-90*86_400_000);const businessCutoff=new Date(now-365*86_400_000);return withPlatformAdmin("retention-worker",async tx=>{const access=await tx.delete(accessSessions).where(lt(accessSessions.createdAt,technicalCutoff)).returning({id:accessSessions.id});const feedback=await tx.delete(photoFeedback).where(lt(photoFeedback.updatedAt,businessCutoff)).returning({galleryId:photoFeedback.galleryId});const events=await tx.delete(galleryEvents).where(lt(galleryEvents.createdAt,businessCutoff)).returning({id:galleryEvents.id});const audit=await tx.delete(platformAuditEvents).where(lt(platformAuditEvents.createdAt,businessCutoff)).returning({id:platformAuditEvents.id});const outbox=await tx.delete(outboxEvents).where(and(lt(outboxEvents.createdAt,technicalCutoff),isNotNull(outboxEvents.publishedAt))).returning({id:outboxEvents.id});return {access:access.length,feedback:feedback.length,events:events.length,audit:audit.length,outbox:outbox.length}})}
 
@@ -22,7 +23,7 @@ export async function recoverStaleImports(queue: Pick<Queue, "getJob">, now = ne
     const changed = await withTenant(candidate.tenantId, async tx => {
       // Serialize with manual import/submit and recheck progress after taking the lock.
       const [gallery] = await tx.select().from(galleries).where(eq(galleries.id, candidate.id)).limit(1).for("update");
-      if (!gallery || gallery.status !== "PROCESSING" || gallery.deletedAt || gallery.updatedAt >= cutoff) return false;
+      if (!gallery || gallery.status !== "PROCESSING" || isGone(gallery) || gallery.updatedAt >= cutoff) return false;
       const imports = await tx.select({ id: outboxEvents.id, publishedAt: outboxEvents.publishedAt }).from(outboxEvents)
         .where(and(eq(outboxEvents.aggregateId, gallery.id), eq(outboxEvents.type, "gallery.import")));
       for (const event of imports) {

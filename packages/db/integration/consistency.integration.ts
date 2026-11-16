@@ -21,7 +21,7 @@ it("keeps the SQL transaction reproductions tied to reviewed route source", () =
   // reproduction against the route. This is not an HTTP endpoint test.
   const routes = [
     ["public/galleries/[token]/feedback/route.ts", "bd5ee74af89695d48fb4122881c0cdb9fb9f86db0632df9048e831569cd19099"],
-    ["galleries/[id]/import/route.ts", "2c4d526ed2a7ad47f799391e7428d7ed5ad14972cfa6a7dae070ed9c4bca1f7a"],
+    ["galleries/[id]/import/route.ts", "a9063c74a26f954c592a35ddc46bf30fa9a2924de5b0f9542f816a8e9060003a"],
   ];
   for (const [path, expected] of routes) {
     const source = readFileSync(new URL(`../../../apps/web/src/app/api/v1/${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");

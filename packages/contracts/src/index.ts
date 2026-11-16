@@ -1,17 +1,8 @@
 import { z } from "zod";
-
-export const GALLERY_STATUSES = [
-  "DRAFT",
-  "PROCESSING",
-  "READY",
-  "OPEN",
-  "EXPIRED",
-  "FAILED",
-  "DELETED",
-] as const;
+import { DEFAULT_ACTIVE_GALLERY_LIMIT, GALLERY_STATUSES } from "./gallery-lifecycle";
+export * from "./gallery-lifecycle";
 
 export const galleryStatusSchema = z.enum(GALLERY_STATUSES);
-export type GalleryStatus = z.infer<typeof galleryStatusSchema>;
 
 export const MEMBERSHIP_ROLES = ["owner", "photographer"] as const;
 export const membershipRoleSchema = z.enum(MEMBERSHIP_ROLES);
@@ -73,7 +64,7 @@ export const createTenantSchema = z.object({
     .max(80)
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   ownerEmail: z.email(),
-  activeGalleryLimit: z.coerce.number().int().min(1).max(10_000).default(10),
+  activeGalleryLimit: z.coerce.number().int().min(1).max(10_000).default(DEFAULT_ACTIVE_GALLERY_LIMIT),
 });
 
 export const inviteMemberSchema = z.object({

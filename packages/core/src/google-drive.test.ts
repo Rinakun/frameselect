@@ -2,7 +2,7 @@ import { createVerify, generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "./errors";
 import {
   classifyDriveResponse,
@@ -11,9 +11,11 @@ import {
   driveFetch,
   driveNotSharedMessage,
   GOOGLE_TOKEN_URL,
+  getDriveAuth,
   loadServiceAccountFromEnv,
   parseRetryAfter,
   parseServiceAccountJson,
+  resetDriveAuthCache,
   ServiceAccountTokenProvider,
   type DriveAuth,
 } from "./google-drive";
@@ -29,10 +31,32 @@ const credentials = parseServiceAccountJson(keyJson, "test");
 const decode = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Record<string, unknown>;
 const tempDir = mkdtempSync(join(tmpdir(), "frameselect-sa-"));
 afterAll(() => rmSync(tempDir, { recursive: true, force: true }));
+afterEach(() => resetDriveAuthCache());
 
 const tokenResponse = (token: string, expiresIn = 3600) => new Response(JSON.stringify({ access_token: token, expires_in: expiresIn, token_type: "Bearer" }), { status: 200, headers: { "Content-Type": "application/json" } });
 const jsonError = (status: number, reason: string, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify({ error: { code: status, message: "x", errors: [{ reason }] } }), { status, headers: { "Content-Type": "application/json", ...headers } });
+
+describe("Drive authentication environment", () => {
+  it.each([undefined, "development-key"])("requires a service account in production even with API key %s", apiKey => {
+    expect(() => getDriveAuth({ NODE_ENV: "production", GOOGLE_DRIVE_API_KEY: apiKey })).toThrow(/Service account.*GOOGLE_SERVICE_ACCOUNT_KEY_B64/);
+  });
+
+  it("keeps the API key fallback for development", () => {
+    expect(getDriveAuth({ NODE_ENV: "development", GOOGLE_DRIVE_API_KEY: "development-key" })).toEqual({ kind: "api_key", apiKey: "development-key" });
+  });
+
+  it("prefers service-account credentials in production", () => {
+    const auth = getDriveAuth({ NODE_ENV: "production", GOOGLE_DRIVE_API_KEY: "ignored", GOOGLE_SERVICE_ACCOUNT_KEY_B64: Buffer.from(keyJson).toString("base64") });
+    expect(auth?.kind).toBe("service_account");
+  });
+
+  it("never recommends public sharing in production", () => {
+    expect(driveNotSharedMessage(null, { NODE_ENV: "production" })).toContain("Hubungi operator");
+    expect(driveNotSharedMessage(null, { NODE_ENV: "production" })).not.toContain("Anyone with the link");
+    expect(driveNotSharedMessage(credentials.clientEmail, { NODE_ENV: "production" })).toContain(credentials.clientEmail);
+  });
+});
 
 describe("service account JWT", () => {
   it("builds an RS256 assertion that verifies with the public key", () => {

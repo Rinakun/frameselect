@@ -31,6 +31,8 @@ Aktifkan Drive API dan buat service account dengan scope baca Drive. Simpan key 
 
 Redis Compose dilindungi password. Tetapkan `REDIS_PASSWORD` yang kuat dan pastikan nilainya cocok dengan password pada `REDIS_URL`; jangan gunakan endpoint Redis tanpa autentikasi.
 
+Pada `NODE_ENV=production`, API key Drive diabaikan. Tanpa kredensial service account, akses Drive gagal dengan `DRIVE_NOT_CONFIGURED`; operator harus mengatur service account, bukan meminta studio membuat folder publik.
+
 ### Email dan monitoring
 
 Verifikasi domain Resend. UptimeRobot memantau landing, `/health/ready`, media `/health`, dan synthetic gallery khusus tanpa data klien nyata.
@@ -85,6 +87,10 @@ Trigger investigasi/upgrade: CPU >70% atau RAM >75% selama 15 menit; disk databa
 ## Retensi
 
 Lifecycle worker menandai expiry, menjadwalkan purge derivatif 30 hari kemudian, dan menjalankan pruning harian untuk feedback/audit 12 bulan serta access log/outbox teknis 90 hari. Verifikasi backup sebelum penghapusan batch pertama di produksi.
+
+Job impor hanya dimulai untuk tenant `active` dan galeri `PROCESSING` tanpa `deleted_at`. Pengecualian: job retry throttle dengan `autoRetry > 0` mengklaim galeri `FAILED` yang belum dihapus menjadi `PROCESSING` secara kondisional; cooldown 15/30/60 menit dan batas tiga retry tetap berlaku. Retry BullMQ biasa tidak menghidupkan kembali galeri `FAILED`. Semua penulisan status/progress impor mensyaratkan `PROCESSING` dan `deleted_at IS NULL`; perubahan status menghentikan job dengan log `import_stopped`. Foto yang sedang diunggah dapat selesai, tetapi foto/retry berikutnya tidak dimulai setelah perubahan terdeteksi.
+
+Lookup publik menolak galeri dengan `deleted_at` terisi atau tenant nonaktif, sekalipun status galeri masih `READY`/`OPEN`. Suspend memblokir lookup/API publik dan job impor yang mulai sesudahnya; cookie media yang sudah diterbitkan tetap berlaku sampai kedaluwarsa. Job purge hanya berjalan untuk galeri `DELETED`, `EXPIRED`, atau memiliki `deleted_at`; job lama untuk galeri aktif dilewati. DELETE berulang pada galeri `DELETED` mengembalikan 404 tanpa menjadwalkan purge tambahan.
 
 ## Recovery impor terhenti
 

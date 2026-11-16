@@ -146,6 +146,20 @@ describe("narrow SECURITY DEFINER lookups", () => {
     expect(await lookupGalleryScope(b.tokenHash)).toBeNull();
   });
 
+  it("excludes soft-deleted galleries even when their status is READY", async () => {
+    await owner.query("update galleries set status='READY', deleted_at=now() where id=$1", [b.gallery]);
+    expect(await lookupGalleryScope(b.tokenHash)).toBeNull();
+    expect(await lookupGalleryScope(a.tokenHash)).toEqual({ galleryId: a.gallery, tenantId: a.tenant });
+  });
+
+  it("excludes suspended tenants and restores lookup after reactivation", async () => {
+    await owner.query("update tenants set status='suspended' where id=$1", [b.tenant]);
+    expect(await lookupGalleryScope(b.tokenHash)).toBeNull();
+    expect(await lookupGalleryScope(a.tokenHash)).toEqual({ galleryId: a.gallery, tenantId: a.tenant });
+    await owner.query("update tenants set status='active' where id=$1", [b.tenant]);
+    expect(await lookupGalleryScope(b.tokenHash)).toEqual({ galleryId: b.gallery, tenantId: b.tenant });
+  });
+
   it("membership requires the matching user, requested tenant, and active tenant", async () => {
     expect(await lookupActiveMembership(a.user)).toEqual({ tenantId: a.tenant, tenantName: "a", tenantSlug: "a", role: "owner" });
     expect(await lookupActiveMembership(a.user, a.tenant)).not.toBeNull();

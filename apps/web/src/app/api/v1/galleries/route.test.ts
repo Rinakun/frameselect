@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isActiveGallery, type GalleryStatus } from "@frameselect/contracts";
+import { PgDialect } from "drizzle-orm/pg-core";
+import type { SQL } from "drizzle-orm";
 import { resetDriveAuthCache } from "@frameselect/core/google-drive";
 import { galleries, galleryEvents, planLimits, tenants } from "@frameselect/db/schema";
 
@@ -9,6 +12,7 @@ vi.mock("@frameselect/db", () => ({ withTenant: mocks.withTenant, driveFolderCla
 vi.mock("@/lib/session", () => ({ requireTenantContext: mocks.session }));
 vi.mock("@/lib/drive", async () => await import("../../../../lib/drive"));
 vi.mock("@/lib/api", async () => await import("../../../../lib/api"));
+vi.mock("@/lib/gallery-usage", async () => await import("../../../../lib/gallery-usage"));
 vi.mock("@/lib/gallery", async () => await import("../../../../lib/gallery"));
 import { POST } from "./route";
 
@@ -19,13 +23,16 @@ let markerIn: "folder" | "parent" | "none" | "other-studio";
 let driveCalls: URL[];
 let inserted: unknown[];
 let transactions: number;
+let activeRows: { status: GalleryStatus; deletedAt: Date | null }[];
+let usageQuery: ReturnType<PgDialect["sqlToQuery"]> | undefined;
 
 function setupDb() {
   mocks.withTenant.mockImplementation(async (_tenantId: string, operation: (tx: unknown) => unknown) => {
     transactions += 1;
     const tx = {
-      select: () => ({ from: (table: unknown) => ({ where: () => {
-        const result = table === tenants ? [{ code: CODE }] : table === planLimits ? [{ activeGalleryLimit: 10 }] : [{ active: 0 }];
+      select: () => ({ from: (table: unknown) => ({ where: (condition: SQL) => {
+        if (table === galleries) usageQuery = new PgDialect().sqlToQuery(condition);
+        const result = table === tenants ? [{ code: CODE }] : table === planLimits ? [{ activeGalleryLimit: 10 }] : [{ active: activeRows.filter(isActiveGallery).length }];
         return Object.assign(Promise.resolve(result), { limit: async () => result });
       } }) }),
       insert: (table: unknown) => ({ values: (values: Record<string, unknown>) => {
@@ -49,6 +56,8 @@ beforeEach(() => {
   driveCalls = [];
   inserted = [];
   transactions = 0;
+  activeRows = [];
+  usageQuery = undefined;
   markerIn = "folder";
   vi.stubEnv("CLIENT_SESSION_SECRET", "test-client-session-secret-test-client-session");
   vi.stubEnv("GOOGLE_SERVICE_ACCOUNT_KEY_B64", "");
@@ -144,4 +153,16 @@ describe("POST /galleries Drive folder verification (security review H4)", () =>
     expect(response.status).toBe(503);
     expect((await response.json()).error.code).toBe("DRIVE_NOT_CONFIGURED");
   });
+});
+
+
+it("counts 2 FAILED + 8 READY as the active limit and rejects creation with 409", async () => {
+  activeRows = [...Array.from({ length: 2 }, () => ({ status: "FAILED" as const, deletedAt: null })),
+    ...Array.from({ length: 8 }, () => ({ status: "READY" as const, deletedAt: null }))];
+  const response = await create();
+  expect(response.status).toBe(409);
+  expect((await response.json()).error).toMatchObject({ code: "ACTIVE_GALLERY_LIMIT", details: { limit: 10 } });
+  expect(inserted).toEqual([]);
+  expect(usageQuery?.params).toEqual(["tenant-b", "DRAFT", "PROCESSING", "READY", "OPEN", "FAILED"]);
+  expect(usageQuery?.sql).toContain('"galleries"."deleted_at" is null');
 });

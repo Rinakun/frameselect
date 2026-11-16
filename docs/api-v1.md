@@ -6,16 +6,18 @@ Base path: `/api/v1`. Semua error memakai `{ error: { code, message, details, re
 
 | Method | Path | Fungsi |
 |---|---|---|
-| GET/POST | `/galleries` | daftar / buat galeri |
-| GET/PATCH/DELETE | `/galleries/:id` | detail / edit / soft delete |
+| POST | `/galleries` | buat galeri |
+| PATCH/DELETE | `/galleries/:id` | edit / soft delete |
 | POST | `/galleries/:id/import` | import atau resync manual |
 | POST | `/galleries/:id/publish` | membuka galeri READY |
 | POST | `/galleries/:id/unlock` | membuka kembali hasil final |
-| GET | `/galleries/:id/results` | pilihan dan komentar |
-| GET | `/galleries/:id/events` | audit timeline |
 | POST | `/galleries/:id/media-session` | set cookie media `fs_media_auth` 1 jam untuk pratinjau halaman hasil studio |
 
 Tenant selalu diambil dari database session + membership.
+
+Galeri aktif dihitung dari status `DRAFT`, `PROCESSING`, `READY`, `OPEN`, atau `FAILED` dengan `deleted_at IS NULL`. Penanda final maupun `expires_at` yang sudah lewat belum membebaskan slot sampai status menjadi `EXPIRED`/`DELETED` atau galeri dihapus. Batas saat membuat galeri, angka dashboard, dan daftar tenant admin memakai definisi yang sama; batas default adalah 10. Batas tercapai menghasilkan `409 ACTIVE_GALLERY_LIMIT`.
+
+Daftar/detail galeri, hasil pilihan, timeline, metadata sebelum PIN, dan daftar tenant dibaca langsung oleh halaman server. Enam GET API yang sebelumnya mencerminkan pembacaan tersebut telah dihapus; metode tulis dan GET manifest foto tetap tersedia.
 
 `POST /galleries` memverifikasi folder Drive sebelum menyimpan galeri (security review H4): (1) bila galeri non-deleted milik studio **lain** sudah memakai `drive_folder_id` yang sama, request ditolak `409 DRIVE_FOLDER_CLAIMED` tanpa menyebut studio mana dan baris `DRIVE_FOLDER_CLAIM_CONFLICT` dicatat di `platform_audit_events` (studio yang sama boleh memakai ulang foldernya); (2) folder harus dapat dibaca service account; (3) folder itu sendiri atau folder induk langsungnya harus berisi file non-trash bernama `frameselect-<kode studio>` (tidak peka huruf besar/kecil, ekstensi diabaikan, Google Doc juga berlaku). Tanpa file itu responsnya `422 DRIVE_FOLDER_NOT_VERIFIED` dengan pesan yang menyebut nama file persisnya dan `details.markerName`. Worker memeriksa aturan yang sama sebelum listing/unduhan setiap import dan resync; folder yang tidak terverifikasi membuat galeri `FAILED` dengan panduan yang sama di `lastImportError`. Tidak ada endpoint yang mengubah `drive_folder_id` setelah galeri dibuat. Hanya development tanpa kredensial Drive sama sekali yang melewati pemeriksaan folder; production tidak pernah.
 
@@ -31,7 +33,6 @@ Import manual hanya menerima `DRAFT`, `READY`, `FAILED`, dan `OPEN` yang belum k
 
 | Method | Path | Fungsi |
 |---|---|---|
-| GET | `/public/galleries/:token` | metadata aman sebelum PIN |
 | POST | `/public/galleries/:token/verify-pin` | verifikasi dan set cookie 12 jam |
 | GET | `/public/galleries/:token/photos` | manifest cursor-based setelah PIN |
 | POST | `/public/galleries/:token/feedback` | batch autosave |
@@ -47,7 +48,7 @@ Submit memeriksa kembali jumlah pilihan di bawah row lock terhadap `max_selectio
 
 | Method | Path | Fungsi |
 |---|---|---|
-| GET/POST | `/admin/tenants` | daftar / buat tenant + owner invite |
+| POST | `/admin/tenants` | buat tenant + owner invite |
 | PATCH | `/admin/tenants/:id/status` | suspend/activate |
 | POST | `/admin/tenants/:id/invitations` | undang anggota |
 | GET | `/invitations/:token` | metadata undangan |

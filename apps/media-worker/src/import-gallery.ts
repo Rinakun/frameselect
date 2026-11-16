@@ -1,5 +1,5 @@
 import { and, count, eq, isNull, notInArray } from "drizzle-orm";
-import { MAX_FILE_BYTES, MAX_IMAGE_PIXELS } from "@frameselect/contracts";
+import { isGone, MAX_FILE_BYTES, MAX_IMAGE_PIXELS } from "@frameselect/contracts";
 import { AppError, describeError, isDatabaseError, studioSafeErrorMessage } from "@frameselect/core";
 import { driveFolderNotVerifiedMessage, driveVerificationMarkerName } from "@frameselect/core/google-drive";
 import { galleries, galleryEvents, galleryPhotos, outboxEvents, tenants } from "@frameselect/db/schema";
@@ -33,7 +33,7 @@ export async function importGallery(data: { tenantId: string; galleryId: string;
   const autoRetry = Number(data.autoRetry ?? 0);
   // A scheduled retry only resumes a gallery still waiting on Drive throttling; a manual
   // resync, publish, expiry or delete in the meantime supersedes it.
-  if (gallery.deletedAt || gallery.status !== (autoRetry > 0 ? "FAILED" : "PROCESSING")) {
+  if (isGone(gallery) || gallery.status !== (autoRetry > 0 ? "FAILED" : "PROCESSING")) {
     log("info", "import_skipped", { galleryId: gallery.id, status: gallery.status, autoRetry });
     return { skipped: true };
   }

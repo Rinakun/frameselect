@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { canImport } from "../../contracts/src/gallery-lifecycle";
 import { withTenant } from "../src/index";
 import { galleries, galleryEvents, galleryPhotos, outboxEvents } from "../src/schema";
 
@@ -59,7 +60,7 @@ export function requestImport(tenantId: string, galleryId: string, actorId: stri
     const [gallery] = await tx.select().from(galleries).where(and(eq(galleries.id, galleryId), eq(galleries.tenantId, tenantId))).limit(1).for("update");
     if (!gallery) throw new Rejection("NOT_FOUND");
     if (gallery.status === "PROCESSING") throw new Rejection("IMPORT_IN_PROGRESS");
-    if (!["DRAFT", "READY", "FAILED", "OPEN"].includes(gallery.status) || gallery.lockedAt || gallery.submittedAt || gallery.deletedAt || gallery.expiresAt <= new Date())
+    if (!canImport(gallery, new Date()))
       throw new Rejection("GALLERY_NOT_IMPORTABLE");
     await tx.update(galleries).set({ status: "PROCESSING", processedCount: 0, failedCount: 0, lastImportError: null }).where(eq(galleries.id, galleryId));
     const [outbox] = await tx.insert(outboxEvents).values({ tenantId, aggregateId: galleryId, type: "gallery.import", payload: { galleryId, tenantId } }).returning();

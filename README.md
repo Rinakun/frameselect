@@ -53,6 +53,8 @@ Salin `.env.example`, lalu isi secret yang berbeda minimal 32 byte untuk Better 
 
 Nilai berikut tidak boleh masuk repository: password database, API key Drive, kredensial R2, Resend, Turnstile, token Tunnel, dan seluruh signing secret. Di VPS simpan `.env.production` sebagai `root:root` mode `0600`.
 
+Compose production memakai `.env.production` hanya untuk interpolasi (`--env-file`); tiap service menerima daftar variabelnya sendiri, jadi `web` tidak melihat kunci R2, password owner PostgreSQL, atau token Tunnel (lihat komentar di `.env.example`). Development lokal tidak berubah: `pnpm dev`/`pnpm dev:worker` membaca `.env` langsung dan Compose dev hanya menjalankan `postgres` dan `redis`. Image worker/migrate tidak memakai pnpm saat runtime; di dalam container gunakan `node node_modules/tsx/dist/cli.mjs ...` (lihat [checklist deploy](docs/deploy-checklist.md)).
+
 ## Perintah
 
 ```bash

@@ -1,8 +1,16 @@
 name: frameselect
 
+# Secret handling: `.env.production` (or `.env` for local dev) is passed ONLY via
+# `--env-file` for Compose interpolation. It is never given to a container as a
+# whole (no `env_file:`). Each service lists the variables it actually reads, so:
+#   - web    : no R2 keys, no owner/superuser password, no tunnel token
+#   - worker : R2 keys yes, no owner/superuser password, no web signing secrets, no tunnel token
+#   - migrate: owner URL only (runs once, then exits)
+#   - postgres / cloudflared: owner password / tunnel token respectively
 x-app-env: &app-env
   NODE_ENV: production
-  DATABASE_URL: postgresql://frameselect_app:${FRAMESELECT_APP_PASSWORD}@postgres:5432/frameselect
+  DATABASE_URL: postgresql://frameselect_app:${FRAMESELECT_APP_PASSWORD:?FRAMESELECT_APP_PASSWORD wajib diisi}@postgres:5432/frameselect
+  DATABASE_MAX_CONNECTIONS: ${DATABASE_MAX_CONNECTIONS:-20}
   REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD wajib diisi}@redis:6379
 
 x-logging: &default-logging
@@ -17,9 +25,9 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: frameselect_owner
-      POSTGRES_PASSWORD: ${FRAMESELECT_OWNER_PASSWORD}
+      POSTGRES_PASSWORD: ${FRAMESELECT_OWNER_PASSWORD:?FRAMESELECT_OWNER_PASSWORD wajib diisi}
       POSTGRES_DB: postgres
-      FRAMESELECT_APP_PASSWORD: ${FRAMESELECT_APP_PASSWORD}
+      FRAMESELECT_APP_PASSWORD: ${FRAMESELECT_APP_PASSWORD:?FRAMESELECT_APP_PASSWORD wajib diisi}
     command: ["postgres", "-c", "max_connections=50", "-c", "shared_buffers=512MB", "-c", "effective_cache_size=1536MB"]
     volumes:
       - postgres_data:/var/lib/postgresql
@@ -39,7 +47,9 @@ services:
     restart: unless-stopped
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD wajib diisi}
-    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD wajib diisi}"]
+    # BullMQ needs noeviction (never drop queue keys) and a memory cap below the
+    # container limit so Redis refuses writes instead of being OOM-killed.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "384mb", "--maxmemory-policy", "noeviction", "--timeout", "300", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD wajib diisi}"]
     volumes:
       - redis_data:/data
     healthcheck:
@@ -57,9 +67,11 @@ services:
       context: ..
       dockerfile: infra/Dockerfile.worker
     environment:
-      <<: *app-env
-      MIGRATION_DATABASE_URL: postgresql://frameselect_owner:${FRAMESELECT_OWNER_PASSWORD}@postgres:5432/frameselect
-    command: ["pnpm", "db:migrate"]
+      NODE_ENV: production
+      MIGRATION_DATABASE_URL: postgresql://frameselect_owner:${FRAMESELECT_OWNER_PASSWORD:?FRAMESELECT_OWNER_PASSWORD wajib diisi}@postgres:5432/frameselect
+    # Direct node invocation: no pnpm/corepack at runtime (see Dockerfile.worker).
+    working_dir: /app/packages/db
+    command: ["node", "node_modules/tsx/dist/cli.mjs", "src/migrate.ts"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -76,9 +88,26 @@ services:
         NEXT_PUBLIC_MEDIA_URL: ${NEXT_PUBLIC_MEDIA_URL:?NEXT_PUBLIC_MEDIA_URL wajib diisi saat build}
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
     restart: unless-stopped
-    env_file: ../.env.production
     environment:
       <<: *app-env
+      APP_URL: ${APP_URL:?APP_URL wajib diisi}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL}
+      NEXT_PUBLIC_MEDIA_URL: ${NEXT_PUBLIC_MEDIA_URL}
+      NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?BETTER_AUTH_URL wajib diisi}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET wajib diisi}
+      CLIENT_SESSION_SECRET: ${CLIENT_SESSION_SECRET:?CLIENT_SESSION_SECRET wajib diisi}
+      MEDIA_COOKIE_SECRET: ${MEDIA_COOKIE_SECRET:?MEDIA_COOKIE_SECRET wajib diisi}
+      MEDIA_COOKIE_DOMAIN: ${MEDIA_COOKIE_DOMAIN:-}
+      IP_HASH_SECRET: ${IP_HASH_SECRET:?IP_HASH_SECRET wajib diisi}
+      PLATFORM_ADMIN_EMAILS: ${PLATFORM_ADMIN_EMAILS:-}
+      BETA_INBOX_EMAIL: ${BETA_INBOX_EMAIL:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      HEALTH_TOKEN: ${HEALTH_TOKEN:-}
+      # Web only validates Drive folders; it never touches R2.
+      GOOGLE_SERVICE_ACCOUNT_KEY_B64: ${GOOGLE_SERVICE_ACCOUNT_KEY_B64:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -99,10 +128,17 @@ services:
       context: ..
       dockerfile: infra/Dockerfile.worker
     restart: unless-stopped
-    env_file: ../.env.production
     environment:
       <<: *app-env
-      MEDIA_WORKER_CONCURRENCY: 1
+      MEDIA_WORKER_CONCURRENCY: ${MEDIA_WORKER_CONCURRENCY:-1}
+      DRIVE_DOWNLOAD_PACE_MS: ${DRIVE_DOWNLOAD_PACE_MS:-200}
+      IMPORT_STALE_MINUTES: ${IMPORT_STALE_MINUTES:-30}
+      GOOGLE_SERVICE_ACCOUNT_KEY_B64: ${GOOGLE_SERVICE_ACCOUNT_KEY_B64:-}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-frameselect-media}
+      R2_ENDPOINT: ${R2_ENDPOINT:-https://${R2_ACCOUNT_ID:-}.r2.cloudflarestorage.com}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -119,9 +155,13 @@ services:
     logging: *default-logging
 
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2025.11.1
     restart: unless-stopped
-    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    # Token goes through the environment, not argv, so it is not visible in
+    # `docker inspect` command output or the host process list.
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    command: tunnel --no-autoupdate run
     depends_on:
       web:
         condition: service_healthy

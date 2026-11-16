@@ -17,8 +17,8 @@ Docker socket tidak boleh dipublikasikan atau dimount ke container web/worker.
 
 ### Cloudflare
 
-- Buat Tunnel menuju `http://web:3000`; simpan token pada `.env.production`.
-- Buat R2 bucket media private dan bucket backup terpisah.
+- Buat Tunnel menuju `http://web:3000`; simpan token pada `.env.production` (`CLOUDFLARE_TUNNEL_TOKEN`). Hanya container `cloudflared` yang menerimanya, lewat variabel `TUNNEL_TOKEN`.
+- Buat R2 bucket media private dan bucket backup terpisah, dengan **dua R2 API token terpisah**: token media (hanya bucket media; `.env.production`, dipakai worker) dan token backup (hanya bucket backup; `/etc/frameselect-backup.env`, hanya dipakai unit systemd backup/restore-test). Satu token untuk keduanya berarti kompromi worker membuka backup database.
 - Deploy `workers/media-edge`, set route media subdomain, binding R2, `ALLOWED_ORIGIN`, dan secret `MEDIA_COOKIE_SECRET` yang sama dengan web. `r2_buckets.bucket_name` di `wrangler.toml` wajib sama dengan `R2_BUCKET` (default contoh: `frameselect-media`). `ALLOWED_ORIGIN` wajib diganti dari placeholder `https://example.com` ke origin HTTPS aplikasi tanpa slash akhir.
 - Respons media ke browser memakai `Cache-Control: private, max-age=31536000, immutable`; key derivative memuat checksum sumber, ID foto, dan varian. Cache internal Worker menyimpan salinan dengan `public` agar Cache API dapat menyimpannya, tetapi autentikasi cookie dan pemeriksaan Origin selalu berjalan sebelum cache lookup; respons cache diubah kembali menjadi `private`.
 - Set `MEDIA_COOKIE_DOMAIN=.domain-anda.tld` agar cookie berlaku di media subdomain.
@@ -49,6 +49,8 @@ docker compose --env-file .env.production -f infra/docker-compose.yml logs --tai
 
 Compose menunggu PostgreSQL/Redis sehat, menjalankan migrasi sebagai owner, lalu memulai web dan worker sebagai user non-root. Container web tidak mempublikasikan port host.
 
+`.env.production` hanya dipakai untuk interpolasi Compose (`--env-file`), bukan `env_file:` container. Setiap service menerima daftar variabel miliknya sendiri: `web` tanpa kunci R2/password owner/token Tunnel, `worker` dengan kunci R2 media tetapi tanpa password owner, `migrate` dengan URL owner, `cloudflared` dengan token Tunnel. Setelah mengubah Compose, periksa tanpa mencetak secret: `docker compose --env-file .env.production -f infra/docker-compose.yml config | grep -E 'R2_|OWNER|owner|TUNNEL'` — baris di bawah `web:` tidak boleh muncul. Image worker/migrate tidak memakai pnpm/corepack saat runtime (tidak ada home dan network `backend` internal), jadi semua perintah memanggil `node node_modules/tsx/dist/cli.mjs ...` langsung.
+
 `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_MEDIA_URL`, dan `NEXT_PUBLIC_TURNSTILE_SITE_KEY` diteruskan dari `.env.production` sebagai build args dan ditanam ke image web saat build Next.js. Dua URL wajib diisi; site key Turnstile boleh kosong jika tidak digunakan. Setelah mengubah nilai tersebut, build ulang image web dan buat ulang containernya; mengganti environment runtime saja tidak cukup.
 
 Network `backend` tetap internal untuk PostgreSQL, Redis, dan migrasi. Worker juga terhubung ke network `egress` agar dapat mengakses Google Drive API dan R2 tanpa mempublikasikan port host; hanya worker yang menggunakan network ini.
@@ -56,8 +58,8 @@ Network `backend` tetap internal untuk PostgreSQL, Redis, dan migrasi. Worker ju
 Buat admin pertama satu kali:
 
 ```bash
-docker compose --env-file .env.production -f infra/docker-compose.yml run --rm worker \
-  pnpm admin:bootstrap admin@domain.tld 'kata-sandi-kuat' 'Nama Admin'
+docker compose --env-file .env.production -f infra/docker-compose.yml run --rm -w /app worker \
+  node node_modules/tsx/dist/cli.mjs ops/bootstrap-admin.ts admin@domain.tld 'kata-sandi-kuat' 'Nama Admin'
 ```
 
 ## Release dan rollback
@@ -66,12 +68,12 @@ Sebelum release: jalankan CI, backup database, build image dengan tag commit, la
 
 ## Backup
 
-Jalankan `ops/backup.sh` setiap hari via systemd timer. Script membuat `pg_dump` custom, mengenkripsi dengan age, dan mengunggah ke R2 backup. Atur lifecycle bucket:
+Jalankan `ops/backup.sh` setiap hari via systemd timer. Script membuat `pg_dump` custom (`--no-owner`, **dengan** ACL), langsung mengalirkannya ke age (tanpa dump plaintext di disk), dan mengunggah ke R2 backup memakai token R2 khusus bucket backup dari `/etc/frameselect-backup.env`. ACL harus disimpan karena `GRANT` untuk role `frameselect_app` hanya ada di migrasi dan tidak dijalankan ulang saat restore. Atur lifecycle bucket:
 
 - prefix `daily/`: 7 hari;
 - prefix `weekly/`: 28 hari.
 
-Jalankan `ops/restore-test.sh` minimal bulanan. Redis tidak dibackup sebagai sumber kebenaran.
+Jalankan `ops/restore-test.sh` minimal bulanan. Script me-restore ke database sementara lalu menjalankan query tenant-scoped sebagai `frameselect_app` (`SET ROLE`, `app.tenant_id` diisi); ia gagal bila grant hilang atau role tersebut superuser/`BYPASSRLS`. Backup lama yang dibuat dengan `--no-acl` tidak memuat grant: gunakan `ops/restore-test.sh --apply-grants` atau terapkan `ops/grants.sql` (idempotent, owner) setelah memulihkannya ke database sungguhan, dan perbarui `ops/grants.sql` bila migrasi baru menambah grant. Redis tidak dibackup sebagai sumber kebenaran.
 
 ## Observability
 

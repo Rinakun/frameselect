@@ -70,6 +70,13 @@ yang sudah ada. Jalankan perintah Compose berikut sebagai root (`sudo -i`, lalu 
 karena file secret mode 0600 dan socket Docker membutuhkan akses root.
 Jangan `source .env.production`: format dotenv bukan script shell. Jangan commit file tersebut.
 
+`.env.production` hanya dipakai Compose untuk interpolasi (`--env-file`); isinya **tidak** diteruskan
+utuh ke container. `infra/docker-compose.yml` mendaftar variabel per service: `web` tidak menerima
+kunci R2, password owner PostgreSQL, maupun token Tunnel; `worker` menerima kunci R2 tetapi bukan
+password owner; hanya `postgres`/`migrate` yang memakai password owner dan hanya `cloudflared`
+yang memakai token Tunnel. Variabel baru yang dibaca aplikasi harus ditambahkan ke daftar service
+yang bersangkutan di Compose.
+
 ## 4. Siapkan layanan eksternal
 
 Kerjakan bagian ini sebelum mengisi nilai akhir environment atau menjalankan aplikasi.
@@ -80,8 +87,12 @@ Kerjakan bagian ini sebelum mengisi nilai akhir environment atau menjalankan apl
    HTTP `http://web:3000`. Container cloudflared di Compose menjalankan tunnel; tidak perlu instal
    daemon kedua di host. Jangan arahkan tunnel ke localhost atau IP database.
 2. **R2:** buat bucket private `frameselect-media` dan `frameselect-backups`; matikan public access/r2.dev.
-   Buat R2 API token untuk operasi object read/write pada dua bucket itu, simpan Access Key ID dan
-   Secret Access Key, serta Account ID dan endpoint S3. Pada bucket backup, buat lifecycle prefix
+   Buat **dua** R2 API token terpisah (object read/write): token **media** hanya untuk bucket
+   `frameselect-media` (masuk `.env.production`, dipakai worker), dan token **backup** hanya untuk bucket
+   `frameselect-backups` (masuk `/etc/frameselect-backup.env`, langkah 8; tidak pernah masuk container
+   aplikasi). Dengan begitu kompromi worker tidak membuka backup, dan kompromi token backup tidak
+   membuka media. Simpan Access Key ID dan Secret Access Key tiap token, serta Account ID dan endpoint S3.
+   Pada bucket backup, buat lifecycle prefix
    `daily/` hapus setelah 7 hari, `weekly/` setelah 28 hari. Jangan pasang aturan penghapusan serupa
    pada bucket media; lifecycle aplikasi mengurusnya. Atur alert penggunaan sesuai [operasi](operations.md#layanan-eksternal).
 3. **Google Cloud (service account Drive):**
@@ -93,7 +104,7 @@ Kerjakan bagian ini sebelum mengisi nilai akhir environment atau menjalankan apl
       repo (mis. `/root/frameselect-sa.json` mode 0600), jangan commit, lalu hapus salinan lain.
    4. Encode satu baris untuk `.env.production`: `base64 -w0 /root/frameselect-sa.json` (macOS:
       `base64 -i key.json | tr -d '\n'`). Isi hasilnya ke `GOOGLE_SERVICE_ACCOUNT_KEY_B64`. Web dan worker
-      membaca nilai ini lewat `env_file` Compose yang sudah ada.
+      menerima nilai ini lewat daftar environment masing-masing di Compose.
    5. Catat email service account (`...@<project>.iam.gserviceaccount.com`). Studio membagikan folder ke
       email ini sebagai **Viewer**; halaman buat galeri menampilkannya otomatis.
    6. Uji: buat galeri dari folder yang dibagikan, pastikan impor berjalan; log worker menulis
@@ -121,7 +132,7 @@ gunakan tanda kutip, misalnya `EMAIL_FROM="Frameselect <noreply@example.com>"`.
 | `NEXT_PUBLIC_MEDIA_URL` | URL HTTPS Worker media, misalnya `https://media.example.com`; diperlukan saat build. |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Site key widget Turnstile Cloudflare; diperlukan saat build. |
 | `DATABASE_URL` | `postgresql://frameselect_app:PASSWORD_APP@postgres:5432/frameselect`; password sama dengan `FRAMESELECT_APP_PASSWORD`. Compose mengatur ulang URL runtime. |
-| `MIGRATION_DATABASE_URL` | `postgresql://frameselect_owner:PASSWORD_OWNER@postgres:5432/frameselect`; password sama dengan `FRAMESELECT_OWNER_PASSWORD`. Hanya operasi migrasi memakai owner. |
+| `MIGRATION_DATABASE_URL` | `postgresql://frameselect_owner:PASSWORD_OWNER@postgres:5432/frameselect`; password sama dengan `FRAMESELECT_OWNER_PASSWORD`. Hanya untuk migrasi manual dari host; di Compose, `migrate` menyusun URL ini sendiri dan `web`/`worker` tidak pernah menerimanya. |
 | `DATABASE_MAX_CONNECTIONS` | `20`, mengikuti batas awal MVP. |
 | `BETTER_AUTH_SECRET` | Secret acak independen minimal 32 byte dari `openssl rand -hex 32`. |
 | `CLIENT_SESSION_SECRET` | Secret acak independen minimal 32 byte. |
@@ -139,10 +150,9 @@ gunakan tanda kutip, misalnya `EMAIL_FROM="Frameselect <noreply@example.com>"`.
 | `GOOGLE_DRIVE_API_KEY` | Opsional; kosong bila service account dipakai. Hanya fallback bila service account tidak dikonfigurasi. |
 | `DRIVE_DOWNLOAD_PACE_MS` | `200` (jeda antar unduhan Drive di worker). |
 | `R2_ACCOUNT_ID` | Account ID di dashboard Cloudflare R2. |
-| `R2_ACCESS_KEY_ID` | Access Key ID token S3 R2 untuk bucket media dan backup. |
+| `R2_ACCESS_KEY_ID` | Access Key ID token S3 R2 **khusus bucket media**. Hanya worker yang menerimanya. |
 | `R2_SECRET_ACCESS_KEY` | Secret Access Key dari token yang sama; bukan API token Cloudflare umum. |
 | `R2_BUCKET` | Nama bucket media private, default `frameselect-media`. |
-| `R2_BACKUP_BUCKET` | Nama bucket backup private, default `frameselect-backups`. |
 | `R2_ENDPOINT` | Endpoint S3 dari dashboard, misalnya `https://ACCOUNT_ID.r2.cloudflarestorage.com`. |
 | `TURNSTILE_SECRET_KEY` | Secret key widget Turnstile. |
 | `RESEND_API_KEY` | API key Resend untuk kirim email. Wajib di production bersama `EMAIL_FROM`: tanpa keduanya undangan/reset kata sandi gagal dengan error, bukan hilang diam-diam. |
@@ -150,9 +160,12 @@ gunakan tanda kutip, misalnya `EMAIL_FROM="Frameselect <noreply@example.com>"`.
 | `LOG_LEVEL` | `info`. Jangan aktifkan logging secret. |
 | `SENTRY_DSN` | Opsional; kosong bila belum memakai Sentry, atau DSN project Sentry Anda. |
 | `HEALTH_TOKEN` | Wajib. Token acak independen untuk `/health/dependencies`; tanpa nilai ini endpoint menjawab 404 di production. Simpan di monitoring privat. |
-| `FRAMESELECT_OWNER_PASSWORD` | Password PostgreSQL owner acak; sama dengan URL migrasi. |
+| `FRAMESELECT_OWNER_PASSWORD` | Password PostgreSQL owner (superuser cluster) acak; hanya untuk `postgres` dan `migrate`. |
 | `FRAMESELECT_APP_PASSWORD` | Password PostgreSQL app acak yang berbeda dari owner. |
-| `CLOUDFLARE_TUNNEL_TOKEN` | Token connector tunnel pada langkah 4. |
+| `CLOUDFLARE_TUNNEL_TOKEN` | Token connector tunnel pada langkah 4; hanya `cloudflared` (lewat variabel `TUNNEL_TOKEN`). |
+
+Variabel backup (`BACKUP_AGE_RECIPIENT`, `R2_BACKUP_BUCKET`, `BACKUP_R2_ACCESS_KEY_ID`,
+`BACKUP_R2_SECRET_ACCESS_KEY`) **tidak** ditaruh di `.env.production`; lihat langkah 8.
 
 ## 6. Deploy Worker media
 
@@ -214,12 +227,15 @@ Bootstrap admin sekali (password diminta tanpa tersimpan literal di shell histor
 
 ```bash
 read -rsp 'Password admin (minimal 10 karakter): ' ADMIN_PASSWORD; echo
-docker compose --env-file .env.production -f infra/docker-compose.yml run --rm worker \
-  pnpm admin:bootstrap admin@example.com "$ADMIN_PASSWORD" 'Nama Admin'
+docker compose --env-file .env.production -f infra/docker-compose.yml run --rm -w /app worker \
+  node node_modules/tsx/dist/cli.mjs ops/bootstrap-admin.ts admin@example.com "$ADMIN_PASSWORD" 'Nama Admin'
 unset ADMIN_PASSWORD
 ```
 
-Jalankan dari sesi admin privat: password masih menjadi argumen proses sementara. Jangan merekam
+Image runtime tidak memakai pnpm/corepack (user `worker` tidak punya home dan network `backend`
+internal sehingga tidak bisa mengunduh apa pun), jadi perintah memanggil `node` langsung; ini
+setara `pnpm admin:bootstrap` di mesin development. Jalankan dari sesi admin privat: password masih
+menjadi argumen proses sementara. Jangan merekam
 terminal atau membagikan output sensitif. Masuk dashboard melalui URL HTTPS dan pastikan email sesuai.
 
 ## 8. Konfigurasi backup dan identity restore
@@ -243,18 +259,23 @@ install -o root -g root -m 0600 /dev/null /etc/frameselect-backup.env
 sudoedit /etc/frameselect-backup.env
 ```
 
-Isi hanya:
+Isi hanya (token R2 di sini adalah token **backup** dari langkah 4.2, terbatas pada bucket
+`frameselect-backups`, bukan token media):
 
 ```dotenv
 BACKUP_AGE_RECIPIENT=age1GANTI_DENGAN_PUBLIC_RECIPIENT_ANDA
+R2_BACKUP_BUCKET=frameselect-backups
+R2_ENDPOINT=https://ACCOUNT_ID.r2.cloudflarestorage.com
+BACKUP_R2_ACCESS_KEY_ID=GANTI_DENGAN_ACCESS_KEY_TOKEN_BACKUP
+BACKUP_R2_SECRET_ACCESS_KEY=GANTI_DENGAN_SECRET_TOKEN_BACKUP
 ```
 
 Jangan jalankan `install /dev/null` di atas bila file sudah ada. Transfer private identity melalui
 saluran SSH ke direktori root privat, lalu `install -o root -g root -m 0600 /path/backup-age.key
 /etc/frameselect/backup-age.key` (satu baris); hapus salinan transfer setelah verifikasi.
-Jangan simpan identity di repo. Unit membaca `.env.production`, memetakan `R2_ACCESS_KEY_ID`/
-`R2_SECRET_ACCESS_KEY` ke `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, serta memakai region `auto`.
-`BACKUP_AGE_RECIPIENT` belum ada pada template aplikasi; ia memang berada di file operasi terpisah.
+Jangan simpan identity di repo. Unit **tidak** memuat `.env.production` (Compose membacanya sendiri lewat `COMPOSE_ENV_FILES`), sehingga
+kunci R2 media tidak masuk lingkungan proses backup. Unit memetakan `BACKUP_R2_ACCESS_KEY_ID`/
+`BACKUP_R2_SECRET_ACCESS_KEY` ke `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, serta memakai region `auto`.
 
 ## 9. Pasang timer dan buktikan restore
 
@@ -282,7 +303,14 @@ Pastikan object `.dump.age` muncul di prefix `daily/` R2, dan log restore menyat
 berhasil diperiksa. Timer restore mengunduh backup daily terbaru, memanggil `ops/restore-test.sh`
 dengan file itu, dan menyuntikkan opsi identity melalui fungsi Bash `age` agar script lama tidak
 meminta passphrase. Script membuat database uji terpisah dan menghapusnya; database produksi tidak ditimpa.
-Ini menguji restore dasar/count tabel, belum merupakan latihan pemulihan total seluruh layanan.
+Backup menyimpan ACL (`pg_dump --no-owner`, tanpa `--no-acl`) dan tidak menulis dump plaintext ke disk
+(`pg_dump | age`). Restore test menjalankan query tenant-scoped sebagai role `frameselect_app`
+(`SET ROLE`, `app.tenant_id` diisi) pada database hasil restore dan **gagal** bila role itu tidak
+punya hak baca, sehingga backup tanpa grant tidak lolos. Backup lama yang dibuat dengan `--no-acl`
+tidak memuat grant: jalankan `ops/backup.sh` sekali lagi sebelum restore test, atau untuk
+backup lama pakai `ops/restore-test.sh --apply-grants file.dump.age` (menerapkan `ops/grants.sql`
+yang idempotent; juga langkah wajib setelah memulihkan backup lama ke database sungguhan).
+Ini menguji restore dasar dan akses role aplikasi, belum merupakan latihan pemulihan total seluruh layanan.
 Script backup/restore lama tidak memilih `.env.production` secara eksplisit, sehingga unit menetapkan
 `COMPOSE_FILE` dan `COMPOSE_ENV_FILES` absolut. Gunakan unit di atas untuk pengujian manual juga.
 

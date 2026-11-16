@@ -37,15 +37,16 @@ case "$(dpkg --print-architecture)" in
 esac
 command -v sshd >/dev/null || die "Pasang dan konfigurasi openssh-server terlebih dahulu."
 sshd -t
-sshd -T | grep -qx "port $SSH_PORT" || die "SSH_PORT belum dikonfigurasi di sshd; konfigurasi dan uji terlebih dahulu."
-ss -H -ltn | awk '{print $4}' | grep -Eq ":${SSH_PORT}$" || die "SSH_PORT belum aktif."
+# No `grep -q` after a pipe: under `set -o pipefail` an early grep exit SIGPIPEs the writer and fails the check.
+sshd -T | grep -x "port $SSH_PORT" >/dev/null || die "SSH_PORT belum dikonfigurasi di sshd; konfigurasi dan uji terlebih dahulu."
+ss -H -ltn | awk '{print $4}' | grep -E ":${SSH_PORT}$" >/dev/null || die "SSH_PORT belum aktif."
 if [[ -n "${SSH_CONNECTION:-}" ]]; then
   read -r _ _ _ current_port <<< "$SSH_CONNECTION"
   [[ "$current_port" == "$SSH_PORT" ]] || die "Gunakan port SSH sesi ini ($current_port)."
 fi
 # Refuse conflicting distro packages instead of removing a running installation.
 for package in docker.io docker-compose docker-compose-v2 docker-doc docker-buildx podman-docker containerd runc; do
-  if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
+  if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -x 'install ok installed' >/dev/null; then
     die "Paket $package bertentangan: tinjau panduan migrasi Docker sebelum provisioning."
   fi
 done
@@ -107,7 +108,7 @@ EOF
 apt-get update
 apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 systemctl enable --now docker
-if ! command -v aws >/dev/null || ! aws --version 2>&1 | grep -q '^aws-cli/2\.'; then
+if ! command -v aws >/dev/null || ! aws --version 2>&1 | grep '^aws-cli/2\.' >/dev/null; then
   command -v aws >/dev/null && die "AWS CLI yang ada bukan v2; migrasikan secara manual."
   curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-${AWS_ARCH}.zip" -o "$TEMP_DIR/awscliv2.zip"
   unzip -q "$TEMP_DIR/awscliv2.zip" -d "$TEMP_DIR"
@@ -132,7 +133,7 @@ if [[ -z "$(swapon --show --noheadings)" ]]; then
   swapon /swapfile
   SWAP_STATUS="/swapfile 2 GiB diaktifkan"
 fi
-if swapon --show=NAME --noheadings | grep -qx /swapfile; then
+if swapon --show=NAME --noheadings | grep -x /swapfile >/dev/null; then
   grep -Eq '^[[:space:]]*/swapfile[[:space:]]' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 warn "Enkripsi swap tidak dikonfigurasi: gunakan enkripsi disk provider atau swap terenkripsi sesuai docs/operations.md."
@@ -161,7 +162,7 @@ KbdInteractiveAuthentication no
 PermitRootLogin no
 PubkeyAuthentication yes
 EOF
-  if ! sshd -t || ! sshd -T | grep -qx 'permitrootlogin no' || ! sshd -T | grep -qx 'passwordauthentication no'; then
+  if ! sshd -t || ! sshd -T | grep -x 'permitrootlogin no' >/dev/null || ! sshd -T | grep -x 'passwordauthentication no' >/dev/null; then
     if [[ -f "$TEMP_DIR/ssh.previous" ]]; then cp -p "$TEMP_DIR/ssh.previous" "$SSH_CONFIG"; else rm -f "$SSH_CONFIG"; fi
     die "Validasi SSH gagal; konfigurasi sebelumnya dipulihkan; reload tidak dijalankan."
   fi

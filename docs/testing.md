@@ -93,3 +93,16 @@ Menjalankan alur inti dari database kosong di mesin lokal (tanpa Resend; Turnsti
    - Dengan service account dan folder yang dibagikan ke emailnya sebagai Viewer: tunggu `READY`, `publish`, lalu sisi klien `verify-pin` → `photos` → `feedback` (`Idempotency-Key` + `If-Match`) → `submit`. API key fallback memerlukan folder “Anyone with the link”.
    - Isolasi tenant: owner tenant lain harus menerima `404 NOT_FOUND` untuk semua endpoint `/galleries/:id`.
    - Catatan: mengunduh ratusan file besar dari satu IP lewat API key anonim memicu blokir anti-abuse Google (403 dengan halaman "unusual traffic"); import lokal berhenti pada ±90 foto/±6 MB per foto. Gunakan service account. Bila tetap di-throttle, worker berhenti (circuit breaker), galeri `FAILED` dengan pesan “Google membatasi unduhan …”, event `IMPORT_THROTTLED`, dan impor ulang otomatis terjadwal di `outbox_events`; resync berikutnya tidak mengunduh ulang foto yang sudah `ready`.
+
+## UI smoke checklist
+
+Klik manual lewat browser setelah stack lokal (bagian di atas) berjalan. Impor folder Drive ±180 foto memakan ±10–15 menit; kerjakan langkah lain sambil menunggu. Thumbnail di galeri klien rusak saat lokal kecuali media edge (`NEXT_PUBLIC_MEDIA_URL`) berjalan — itu keterbatasan lokal, bukan bug. Konsol hanya boleh berisi peringatan dev React/Next (mis. `eval() is not supported` di browser tertanam).
+
+1. Publik: `/`, `/privacy`, `/terms`, `/request-access` tampil (Bahasa Indonesia); privacy/terms menyebut berbagi ke email service account sebagai Viewer; setiap halaman punya `<title>` sendiri.
+2. Admin platform: `/login` → `/admin` (tanpa keanggotaan studio, `/dashboard` mengalihkan ke `/admin`) → buat tenant → tautan undangan muncul di UI dan di log web.
+3. Owner: `/invite/<token>` (uji konfirmasi sandi tidak sama) → `/login` menampilkan notifikasi sukses → masuk → `/dashboard`.
+4. Galeri baru: form menampilkan email service account; folder belum dibagikan → pesan “Folder Google Drive belum dibagikan ke …”; URL bukan drive.google.com → pesan URL spesifik.
+5. Impor: halaman detail memperbarui progres otomatis saat `PROCESSING` → `READY` → publikasikan → salin tautan klien (PIN diingat dari form).
+6. Klien: `/g/<token>` → PIN salah (“PIN tidak sesuai”) → PIN benar → pilih foto sampai kuota (pesan batas tercapai, tombol foto lain nonaktif) → klik cepat berturut-turut tidak memicu “Konflik perubahan” → komentar (HTML tampil sebagai teks) → kirim final (konfirmasi) → status terkunci → studio “Buka kembali” → klien bisa memilih lagi; `/dashboard/galleries/<id>/results` menampilkan pilihan + komentar.
+7. `/forgot-password` mencatat tautan reset di log web → `/reset-password?token=…` → `/login` menampilkan notifikasi sukses.
+8. Lebar 375px (`/`, `/login`, `/request-access`, galeri klien): tanpa scroll horizontal; tombol terjangkau.

@@ -8,6 +8,7 @@ import { requireTenantContext } from "@/lib/session";
 import { DashboardHeader } from "@/components/dashboard-header";
 import { StatusBadge } from "@/components/status-badge";
 import { GalleryActions } from "./gallery-actions";
+import { AutoRefresh } from "./auto-refresh";
 
 export default async function GalleryDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -53,6 +54,7 @@ export default async function GalleryDetailPage({ params }: { params: Promise<{ 
       </div>)}
     </section>
 
+    {data.gallery.status === "PROCESSING" && <AutoRefresh />}
     {data.gallery.status === "PROCESSING" && <section className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-6">
       <div className="flex justify-between text-sm font-bold"><span>Memproses media</span><span>{progress}%</span></div>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-amber-100"><div className="h-full bg-amber-500" style={{ width: `${progress}%` }} /></div>

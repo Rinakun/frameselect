@@ -19,6 +19,8 @@ Tenant selalu diambil dari database session + membership.
 
 `PATCH /galleries/:id` hanya mengubah field yang dikirim: `clientEmail` tidak disentuh jika tidak ada di body, dan `clientEmail: ""` menghapusnya. `expiresAt` dibatasi maksimal 90 hari dari sekarang, sama seperti saat membuat galeri (`422 EXPIRY_TOO_LONG`). Galeri `DELETED`/`EXPIRED` (atau yang punya `deleted_at`) tidak dapat diubah (`409 GALLERY_NOT_EDITABLE`).
 
+Publish memakai row lock dan menerima `READY` atau publish ulang `OPEN` yang belum dikunci/dikirim final, dihapus, atau kedaluwarsa (termasuk `expires_at` yang sudah lewat). Status selain `READY`/`OPEN` menghasilkan `409 GALLERY_NOT_READY`; kondisi dihapus/kedaluwarsa/final menghasilkan `409 GALLERY_NOT_EDITABLE`. Unlock memakai row lock yang sama dan hanya menerima galeri dengan `locked_at` atau `submitted_at`, belum dihapus, dan belum kedaluwarsa (termasuk final yang dikirim saat resync, meskipun impor masih berjalan atau gagal); kondisi lain menghasilkan `409 GALLERY_NOT_EDITABLE`. Unlock menghapus kedua penanda final dan menaikkan revision sekali.
+
 `POST /galleries/:id/media-session` dipanggil halaman hasil studio sebelum menampilkan gambar: domain media privat hanya melayani request dengan cookie `fs_media_auth` milik galeri itu. Cookie berlaku 1 jam, ditandatangani dengan signer yang sama dengan cookie klien, dan hanya diberikan untuk galeri milik tenant session yang belum dihapus.
 
 Import manual hanya menerima `DRAFT`, `READY`, `FAILED`, dan `OPEN` yang belum kedaluwarsa, dihapus, dikunci, atau dikirim final (`locked_at`/`submitted_at`; bukan status enum). `PROCESSING` tetap menghasilkan `IMPORT_IN_PROGRESS`. Resync `OPEN` diperbolehkan agar studio dapat memperbarui folder sebelum final: galeri menjadi `PROCESSING`, lalu `READY` dan perlu dipublish lagi. ID foto dan feedback lama dipertahankan, termasuk feedback foto yang hilang dari Drive. Session klien yang sudah ada tetap dapat menyimpan feedback dengan aturan revision/kuota yang sama; resync tidak mereset atau menulis feedback. Pengecekan import memakai row lock yang sama dengan feedback/submit: final yang sudah tersimpan sebelum import ditolak; submit setelah permintaan resync tetap mengikuti alur final yang ada.
@@ -36,6 +38,8 @@ Import manual hanya menerima `DRAFT`, `READY`, `FAILED`, dan `OPEN` yang belum k
 Verifikasi PIN: maksimal 5 percobaan per 15 menit per galeri+IP (Turnstile wajib mulai percobaan ke-4 dari IP yang sama) dan maksimal 30 percobaan per 15 menit per galeri dari semua IP. Mulai percobaan ke-11 per galeri dalam satu jendela, Turnstile wajib untuk semua IP; request tanpa Turnstile yang valid ditolak sebelum dihitung. Saat ambang itu tercapai, event `PIN_BRUTE_FORCE_SUSPECTED` dicatat sekali per jendela dan tampil di timeline galeri studio.
 
 Feedback wajib membawa `Idempotency-Key` dan `If-Match: <revision>`. Session klien hanya melalui cookie `Secure`, `HttpOnly`, `SameSite=Lax`; header session custom tidak didukung.
+
+Submit memeriksa kembali jumlah pilihan di bawah row lock terhadap `max_selections` terbaru; jika studio menurunkan kuota hingga pilihan melampauinya, submit ditolak dengan `409 SELECTION_LIMIT_EXCEEDED` tanpa mengunci galeri. Submit ulang yang sudah final tetap idempotent.
 
 ## Platform admin
 
@@ -66,7 +70,8 @@ Feedback wajib membawa `Idempotency-Key` dan `If-Match: <revision>`. Session kli
 - `409 IMPORT_IN_PROGRESS`: impor galeri masih diproses.
 - `409 GALLERY_NOT_IMPORTABLE`: status atau kondisi galeri tidak mengizinkan import/resync.
 - `409 GALLERY_LOCKED`: hasil sudah dikirim final.
-- `409 GALLERY_NOT_EDITABLE`: galeri sudah dihapus atau kedaluwarsa sehingga tidak dapat diedit.
+- `409 GALLERY_NOT_READY`: galeri belum berstatus `READY`/`OPEN` untuk publish.
+- `409 GALLERY_NOT_EDITABLE`: kondisi galeri tidak mengizinkan edit/publish/unlock (dihapus, kedaluwarsa, atau penanda final tidak sesuai operasi).
 - `403 TURNSTILE_REQUIRED` / `403 TURNSTILE_FAILED`: verifikasi Turnstile diperlukan atau gagal (verify-pin, beta request).
 - `413 PAYLOAD_TOO_LARGE`: body melebihi 128 KB.
 - `422 EXPIRY_TOO_LONG`: masa berlaku melebihi 90 hari.

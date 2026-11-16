@@ -25,15 +25,34 @@ function GalleryApp({token,metadata,initialAuthenticated}:{token:string;metadata
   const revisionRef=useRef(0);
   const initializedRef=useRef(false);
   const pendingRef=useRef(new Map<string,Override>());
+  const pendingKeyRef=useRef<string|null>(null);
   const chainRef=useRef<Promise<void>>(Promise.resolve());
   const timerRef=useRef<number|null>(null);
 
   const manifest=useInfiniteQuery({queryKey:["manifest",token,filter],enabled:authenticated,initialPageParam:"",queryFn:async({pageParam})=>{const params=new URLSearchParams({limit:"24",filter});if(pageParam)params.set("cursor",String(pageParam));const response=await fetch(`/api/v1/public/galleries/${token}/photos?${params}`);if(response.status===401){setAuthenticated(false);throw new Error("UNAUTHORIZED")}if(!response.ok)throw new Error("MANIFEST_ERROR");const data=(await response.json()).data as Manifest;if(!initializedRef.current){initializedRef.current=true;revisionRef.current=data.gallery.revision;setSelectedCount(data.gallery.selectedCount);setSubmitted(!!data.gallery.lockedAt)}return data},getNextPageParam:(last)=>last.nextCursor??undefined});
   const photos=useMemo(()=>manifest.data?.pages.flatMap(page=>page.photos).map(photo=>({...photo,...(overrides[photo.id]??{})}))??[],[manifest.data,overrides]);
 
-  const doFlush=useCallback(async()=>{if(pendingRef.current.size===0||submitted)return;const feedback=[...pendingRef.current].map(([photoId,value])=>({photoId,...value}));pendingRef.current.clear();setSaveState("saving");const response=await fetch(`/api/v1/public/galleries/${token}/feedback`,{method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":crypto.randomUUID(),"If-Match":String(revisionRef.current)},body:JSON.stringify({feedback})});const json=await response.json();if(response.status===409&&json.error?.code==="STALE_REVISION"){setSaveState("conflict");return}if(!response.ok){setSaveState("error");for(const item of feedback)pendingRef.current.set(item.photoId,{selected:item.selected,comment:item.comment??null});return}revisionRef.current=json.data.revision;if(pendingRef.current.size===0)setSelectedCount(json.data.selectedCount);setSaveState(pendingRef.current.size?"saving":"saved")},[submitted,token]);
+  const doFlush=useCallback(async()=>{
+    if(pendingRef.current.size===0||submitted)return;
+    const feedback=[...pendingRef.current].map(([photoId,value])=>({photoId,...value}));
+    const idempotencyKey=pendingKeyRef.current??crypto.randomUUID();
+    pendingRef.current.clear();
+    pendingKeyRef.current=null;
+    // Edits made while this request was in flight take precedence over the failed batch.
+    // An unchanged retry must replay a possibly committed request with its original key.
+    const requeue=()=>{pendingKeyRef.current=pendingRef.current.size===0?idempotencyKey:null;for(const {photoId,...value} of feedback)if(!pendingRef.current.has(photoId))pendingRef.current.set(photoId,value)};
+    setSaveState("saving");
+    try{
+      const response=await fetch(`/api/v1/public/galleries/${token}/feedback`,{method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":idempotencyKey,"If-Match":String(revisionRef.current)},body:JSON.stringify({feedback})});
+      const json=await response.json();
+      if(!response.ok){requeue();setSaveState(response.status===409&&json.error?.code==="STALE_REVISION"?"conflict":"error");return}
+      revisionRef.current=json.data.revision;
+      if(pendingRef.current.size===0)setSelectedCount(json.data.selectedCount);
+      setSaveState(pendingRef.current.size?"saving":"saved");
+    }catch{requeue();setSaveState("error")}
+  },[submitted,token]);
   const flush=useCallback(()=>{const run=chainRef.current.then(doFlush);chainRef.current=run.catch(()=>undefined);return run},[doFlush]);
-  function queue(photo:Photo,value:Override){setOverrides(current=>({...current,[photo.id]:value}));pendingRef.current.set(photo.id,value);setSaveState("saving");if(timerRef.current)window.clearTimeout(timerRef.current);timerRef.current=window.setTimeout(()=>void flush(),650)}
+  function queue(photo:Photo,value:Override){setOverrides(current=>({...current,[photo.id]:value}));pendingRef.current.set(photo.id,value);pendingKeyRef.current=null;setSaveState("saving");if(timerRef.current)window.clearTimeout(timerRef.current);timerRef.current=window.setTimeout(()=>void flush(),650)}
   function toggle(photo:Photo){if(submitted)return;const next=!photo.selected;if(next&&selectedCount>=metadata.maxSelections)return;setSelectedCount(count=>count+(next?1:-1));queue(photo,{selected:next,comment:photo.comment})}
   async function submitFinal(){if(!window.confirm(`Kirim ${selectedCount} pilihan sebagai hasil final? Galeri akan dikunci.`))return;await flush();if(saveState==="conflict"||pendingRef.current.size)return;const response=await fetch(`/api/v1/public/galleries/${token}/submit`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision:revisionRef.current})});const json=await response.json();if(!response.ok){setSaveState(response.status===409?"conflict":"error");return}revisionRef.current=json.data.revision;setSubmitted(true)}
 

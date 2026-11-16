@@ -5,7 +5,7 @@ import { AppError } from "./errors";
 // Google Drive access shared by the web app (folder validation) and the media
 // worker (listing + download). Authenticates as a Google service account using a
 // self-signed RS256 JWT (OAuth 2.0 JWT bearer grant) with node:crypto only, and
-// falls back to an API key when no service account is configured.
+// falls back to an API key outside production when no service account is configured.
 //
 // Never log or embed the private key in errors. The client email is not secret.
 
@@ -137,6 +137,7 @@ export function getDriveAuth(env: NodeJS.ProcessEnv = process.env): DriveAuth | 
   if (cachedAuth !== undefined) return cachedAuth;
   const credentials = loadServiceAccountFromEnv(env);
   if (credentials) cachedAuth = { kind: "service_account", provider: new ServiceAccountTokenProvider(credentials) };
+  else if (env.NODE_ENV === "production") throw new AppError("DRIVE_NOT_CONFIGURED", "Service account Google Drive wajib dikonfigurasi di production: atur GOOGLE_SERVICE_ACCOUNT_KEY_B64 atau GOOGLE_SERVICE_ACCOUNT_KEY_FILE.", 500);
   else if (env.GOOGLE_DRIVE_API_KEY) cachedAuth = { kind: "api_key", apiKey: env.GOOGLE_DRIVE_API_KEY };
   else cachedAuth = null;
   return cachedAuth;
@@ -220,8 +221,10 @@ export async function classifyDriveResponse(response: Response, now = Date.now()
 
 export const DRIVE_THROTTLED_MESSAGE = "Google membatasi unduhan dari Google Drive untuk sementara.";
 
-export function driveNotSharedMessage(serviceAccountEmail: string | null): string {
+export function driveNotSharedMessage(serviceAccountEmail: string | null, env: NodeJS.ProcessEnv = process.env): string {
   return serviceAccountEmail
     ? `Folder Google Drive belum dibagikan ke ${serviceAccountEmail}. Bagikan folder ke email tersebut sebagai Viewer, lalu coba lagi.`
+    : env.NODE_ENV === "production"
+      ? "Folder tidak dapat dibaca. Hubungi operator untuk memeriksa konfigurasi service account Google Drive."
     : "Folder tidak dapat dibaca. Atur akses menjadi ‘Anyone with the link’.";
 }

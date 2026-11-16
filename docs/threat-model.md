@@ -18,6 +18,8 @@ Foto klien, pilihan/komentar, PII galeri, kredensial studio, tenant boundary, ke
 | Image bomb/corrupt | size/pixel limit, magic bytes, Sharp `limitInputPixels`, concurrency 1 |
 | Secret/log leak | env root-only, log terstruktur, tidak mencatat PIN/token/Drive URL |
 | Queue loss | transactional outbox; Redis bukan source of truth |
+| Galeri terhapus hidup kembali | impor dibatasi status dan `deleted_at`, update kondisional, berhenti saat status berubah; lookup publik menolak soft-delete; purge memeriksa status |
+| Tenant suspended tetap aktif | lookup publik mensyaratkan tenant `active`; worker melewati job impor tenant nonaktif saat mulai |
 | Original tertinggal | streaming Drive→Sharp→R2; tidak ditulis ke disk/storage |
 | Kebocoran key service account | key hanya di env (`GOOGLE_SERVICE_ACCOUNT_KEY_B64`) atau file di luar repo; tidak dicatat di log/error; scope `drive.readonly`; tanpa IAM role project; hanya email service account yang ditampilkan ke studio |
 | Diblokir anti-abuse Google | autentikasi service account, klasifikasi 429/403 rate-limit/halaman HTML, backoff + jitter, `Retry-After`, circuit breaker per impor, retry otomatis terbatas via outbox |
@@ -28,6 +30,7 @@ Foto klien, pilihan/komentar, PII galeri, kredensial studio, tenant boundary, ke
 - Satu service account membaca folder **semua** tenant. Isolasi antar tenant bergantung pada folder ID yang tersimpan per galeri (dari input studio yang terautentikasi), bukan pada izin Drive: studio A secara teknis bisa memasukkan URL folder studio B yang juga dibagikan ke service account. Folder ID tidak pernah dikirim ke klien galeri, tetapi risiko ini tetap ada sampai ada verifikasi kepemilikan folder.
 - Key service account yang bocor memberi akses baca ke semua folder yang dibagikan ke email tersebut sampai key dicabut. Rotasi: buat key baru, perbarui `.env.production`, restart web+worker, hapus key lama di Google Cloud.
 - Kuota/throttling Google tetap dapat menunda impor; circuit breaker hanya mencegah memperparah blokir.
+- Fallback API key Drive hanya tersedia di luar production; production wajib service account. Suspend/delete tidak mencabut cookie media yang sudah diterbitkan, dan unggahan yang sedang berjalan dapat selesai sebelum worker mendeteksi perubahan status galeri.
 - Single VPS adalah single point of failure. Backup memberi RPO 24 jam, bukan high availability.
 - Compromise host/owner database berada di luar perlindungan RLS.
 - Migrasi saat ini hanya mengaktifkan RLS; role pemilik tabel `frameselect_owner` melewati policy sebagai owner, sedangkan runtime `frameselect_app` bukan owner dan `NOBYPASSRLS`. Kredensial owner hanya untuk migrasi dan tidak boleh tersedia bagi aplikasi. Mengaktifkan FORCE RLS sebagai defense-in-depth masih menjadi hardening terbuka.

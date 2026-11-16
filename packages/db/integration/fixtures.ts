@@ -21,7 +21,7 @@ function fixture(label: string) {
   const user = `user-${label}`;
   const tokenHash = label.repeat(64);
   const rows: Record<Table, Row> = {
-    tenants: { id: tenant, name: label, slug: label },
+    tenants: { id: tenant, name: label, slug: label, drive_verification_code: label.toUpperCase().repeat(8) },
     tenant_memberships: { tenant_id: tenant, user_id: user, role: "owner" },
     plan_limits: { tenant_id: tenant, active_gallery_limit: 10 },
     invitations: { id: randomUUID(), tenant_id: tenant, email: `${label}@example.test`, token_hash: randomUUID(), invited_by: user, expires_at: "2099-01-01" },

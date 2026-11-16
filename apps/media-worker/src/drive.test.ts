@@ -2,7 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "@frameselect/core";
 import { resetDriveAuthCache } from "@frameselect/core/google-drive";
-import { downloadDriveFile, listFolder } from "./drive";
+import { checkFolderMarker, downloadDriveFile, listFolder } from "./drive";
 import { DriveCircuitBreaker, DriveThrottledError, DEFAULT_DRIVE_RETRY_POLICY } from "./drive-throttle";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
@@ -84,6 +84,45 @@ describe("listFolder", () => {
     await listFolder("folder123", null, noSleepBreaker());
     expect(calls[0]?.url.searchParams.get("key")).toBe("AIza-dev-key");
     expect(calls[0]?.headers.Authorization).toBeUndefined();
+  });
+});
+
+describe("verification marker (security review H4)", () => {
+  it("never treats a verification marker as a photo, whatever its MIME type, and does not count it as ignored", async () => {
+    driveHandler = (url) => url.pathname.endsWith("/files")
+      ? json({ files: [
+        { id: "a", name: "IMG_1.jpg", mimeType: "image/jpeg", modifiedTime: "2026-01-01T00:00:00Z" },
+        { id: "m1", name: "frameselect-K7Q2XMPA", mimeType: "application/vnd.google-apps.document", modifiedTime: "2026-01-01T00:00:00Z" },
+        { id: "m2", name: "FrameSelect-K7Q2XMPA.txt", mimeType: "text/plain", modifiedTime: "2026-01-01T00:00:00Z" },
+        { id: "m3", name: "frameselect-K7Q2XMPA.jpg", mimeType: "image/jpeg", modifiedTime: "2026-01-01T00:00:00Z" },
+        { id: "e", name: "notes.pdf", mimeType: "application/pdf", modifiedTime: "2026-01-01T00:00:00Z" },
+      ] })
+      : json({ id: "folder123", mimeType: "application/vnd.google-apps.folder" });
+    const result = await listFolder("folder123", null, noSleepBreaker());
+    expect(result.images.map((file) => file.id)).toEqual(["a"]);
+    expect(result).toMatchObject({ ignoredFolders: 0, ignoredFiles: 1 });
+  });
+
+  it("checks the folder with the service account and the studio code", async () => {
+    driveHandler = (url) => url.pathname.endsWith("/files")
+      ? json({ files: url.searchParams.get("q")?.startsWith("'folder123'") ? [{ id: "m", name: "frameselect-K7Q2XMPA" }] : [] })
+      : json({ parents: ["parent1"] });
+    expect(await checkFolderMarker("folder123", "rk1", "K7Q2XMPA", noSleepBreaker())).toBe(true);
+    expect(calls[0]?.headers.Authorization).toBe("Bearer sa-token");
+    expect(calls[0]?.headers["X-Goog-Drive-Resource-Keys"]).toBe("folder123/rk1");
+    expect(await checkFolderMarker("folder123", "rk1", "ZZ9988WW", noSleepBreaker())).toBe(false);
+  });
+
+  it("retries a throttled verification through the circuit breaker", async () => {
+    let listCalls = 0;
+    driveHandler = (url) => {
+      if (!url.pathname.endsWith("/files")) return json({ parents: [] });
+      listCalls += 1;
+      return listCalls === 1 ? json({ error: { code: 429, errors: [{ reason: "rateLimitExceeded" }] } }, 429) : json({ files: [{ id: "m", name: "frameselect-K7Q2XMPA" }] });
+    };
+    const breaker = noSleepBreaker();
+    expect(await checkFolderMarker("folder123", null, "K7Q2XMPA", breaker)).toBe(true);
+    expect(breaker.throttleEvents).toBe(1);
   });
 });
 

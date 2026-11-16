@@ -1,4 +1,4 @@
-import { createSign } from "node:crypto";
+import { createSign, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { AppError } from "./errors";
 
@@ -227,4 +227,138 @@ export function driveNotSharedMessage(serviceAccountEmail: string | null, env: N
     : env.NODE_ENV === "production"
       ? "Folder tidak dapat dibaca. Hubungi operator untuk memeriksa konfigurasi service account Google Drive."
     : "Folder tidak dapat dibaca. Atur akses menjadi ‘Anyone with the link’.";
+}
+
+// ---------------------------------------------------------------------------
+// Folder verification marker (security review H4, "confused deputy").
+//
+// One service account reads Drive for every studio, so "the service account can read this
+// folder" says nothing about which studio owns it. A studio proves write access by putting a
+// file named `frameselect-<its code>` in the gallery folder itself or in its direct parent
+// (one marker in "Klien 2026" covers every direct client sub-folder). Grandparents never count.
+// ---------------------------------------------------------------------------
+
+export const DRIVE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder";
+export const DRIVE_VERIFICATION_PREFIX = "frameselect-";
+/** Uppercase letters and digits without 0/O/1/I/L. Mirrors the CHECK constraint in migration 0002. */
+export const DRIVE_VERIFICATION_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const DRIVE_VERIFICATION_CODE_LENGTH = 8;
+const DRIVE_VERIFICATION_CODE_PATTERN = /^[A-HJKMNP-Z2-9]{8}$/;
+const DRIVE_FILES_API = "https://www.googleapis.com/drive/v3/files";
+const MARKER_LIST_MAX_PAGES = 10;
+const MAX_PARENTS_CHECKED = 5;
+
+/** A fresh studio code from the CSPRNG. Callers retry on a unique-index violation. */
+export function generateDriveVerificationCode(random: (max: number) => number = randomInt): string {
+  let code = "";
+  for (let index = 0; index < DRIVE_VERIFICATION_CODE_LENGTH; index += 1) code += DRIVE_VERIFICATION_ALPHABET[random(DRIVE_VERIFICATION_ALPHABET.length)];
+  return code;
+}
+
+export function isDriveVerificationCode(value: string): boolean {
+  return DRIVE_VERIFICATION_CODE_PATTERN.test(value);
+}
+
+/** The exact file name a studio creates, e.g. `frameselect-K7Q2XMPA`. */
+export function driveVerificationMarkerName(code: string): string {
+  return `${DRIVE_VERIFICATION_PREFIX}${code.toUpperCase()}`;
+}
+
+/**
+ * True when a Drive file name is the studio's marker: compared case-insensitively after trimming
+ * and stripping one extension, so `frameselect-K7Q2XMPA`, `FrameSelect-k7q2xmpa.txt` and a Google
+ * Doc titled `frameselect-K7Q2XMPA` all match, while `frameselect-K7Q2XMPA-old` does not.
+ */
+export function isDriveVerificationMarker(fileName: string, code: string): boolean {
+  if (!isDriveVerificationCode(code.toUpperCase())) return false;
+  const trimmed = fileName.trim();
+  const dot = trimmed.lastIndexOf(".");
+  const stem = (dot > 0 ? trimmed.slice(0, dot) : trimmed).trim();
+  return stem.toLowerCase() === driveVerificationMarkerName(code).toLowerCase();
+}
+
+export function driveFolderNotVerifiedMessage(code: string): string {
+  const marker = driveVerificationMarkerName(code);
+  return `Folder belum terverifikasi untuk studio Anda. Buat file kosong atau Google Doc bernama “${marker}” di folder ini atau di folder induknya (satu tingkat di atasnya), pastikan file itu ikut terbagikan ke service account, lalu coba lagi.`;
+}
+
+export type FolderVerification = { verified: true; via: "folder" | "parent" } | { verified: false };
+
+export type FolderVerificationOptions = {
+  resourceKey?: string | null;
+  /** Throws for a non-OK Drive response (web and worker map failures differently). Must not return. */
+  onError?: (response: Response) => Promise<never>;
+  fetch?: FetchLike;
+  cache?: RequestCache;
+};
+
+/** Drive query string literal: backslash and single quote are the only escapes. */
+export function driveQueryLiteral(value: string): string {
+  return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
+}
+
+async function defaultVerificationError(response: Response): Promise<never> {
+  const failure = await classifyDriveResponse(response);
+  if (failure.kind === "throttled") throw new AppError("DRIVE_THROTTLED", DRIVE_THROTTLED_MESSAGE, 503, { status: failure.status });
+  throw new AppError("DRIVE_API_ERROR", "Verifikasi folder Google Drive gagal", 502, { status: failure.status, reason: failure.reason });
+}
+
+/**
+ * Checks the marker rule for `folderId` with the given Drive credentials. Order: the folder's own
+ * children (1 request in the common case), then `files.get(fields=parents)` and each direct
+ * parent's children. A parent the service account cannot see simply has no marker.
+ * Names are matched in code; the Drive query only narrows the listing.
+ */
+export async function checkFolderVerification(folderId: string, code: string, auth: DriveAuth, options: FolderVerificationOptions = {}): Promise<FolderVerification> {
+  const fail = options.onError ?? defaultVerificationError;
+  const request = (url: URL, headers?: Record<string, string>) => driveFetch(url, auth, { headers, fetch: options.fetch, cache: options.cache });
+  const folderHeaders = options.resourceKey ? { "X-Goog-Drive-Resource-Keys": `${folderId}/${options.resourceKey}` } : undefined;
+
+  const hasMarker = async (parentId: string, headers: Record<string, string> | undefined, missingMeansEmpty: boolean) => {
+    let pageToken: string | undefined;
+    for (let page = 0; page < MARKER_LIST_MAX_PAGES; page += 1) {
+      const params = new URLSearchParams({
+        // `contains` is a prefix match on the name; "frameselect" is broader than "frameselect-".
+        q: `${driveQueryLiteral(parentId)} in parents and trashed = false and name contains 'frameselect'`,
+        pageSize: "100",
+        fields: "nextPageToken,files(id,name,trashed)",
+        supportsAllDrives: "true",
+        includeItemsFromAllDrives: "true",
+      });
+      if (pageToken) params.set("pageToken", pageToken);
+      const url = new URL(DRIVE_FILES_API);
+      url.search = params.toString();
+      const response = await request(url, headers);
+      if (!response.ok) {
+        if (missingMeansEmpty && (await classifyDriveResponse(response.clone())).kind === "not_shared") {
+          await response.body?.cancel().catch(() => undefined);
+          return false;
+        }
+        await fail(response);
+      }
+      const body = (await response.json()) as { files?: { name?: string; trashed?: boolean }[]; nextPageToken?: string };
+      if ((body.files ?? []).some((file) => file.trashed !== true && typeof file.name === "string" && isDriveVerificationMarker(file.name, code))) return true;
+      pageToken = body.nextPageToken;
+      if (!pageToken) return false;
+    }
+    return false;
+  };
+
+  if (await hasMarker(folderId, folderHeaders, false)) return { verified: true, via: "folder" };
+
+  const url = new URL(`${DRIVE_FILES_API}/${encodeURIComponent(folderId)}`);
+  url.search = new URLSearchParams({ fields: "parents", supportsAllDrives: "true" }).toString();
+  const response = await request(url, folderHeaders);
+  if (!response.ok) await fail(response);
+  const { parents } = (await response.json()) as { parents?: unknown };
+  const parentIds = (Array.isArray(parents) ? parents : []).filter((id): id is string => typeof id === "string" && id.length > 0).slice(0, MAX_PARENTS_CHECKED);
+  for (const parentId of parentIds) {
+    if (await hasMarker(parentId, undefined, true)) return { verified: true, via: "parent" };
+  }
+  return { verified: false };
+}
+
+/** Any studio's marker name shape (`frameselect-XXXXXXXX`, optional extension). Such files are never imported as photos. */
+export function looksLikeDriveVerificationMarker(fileName: string): boolean {
+  return /^frameselect-[A-HJKMNP-Z2-9]{8}(\.[^.]*)?$/i.test(fileName.trim());
 }

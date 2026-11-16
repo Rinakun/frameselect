@@ -47,3 +47,12 @@ export function studioSafeErrorMessage(error: unknown, fallback: string): string
   if (isDatabaseError(error)) return GENERIC_DATABASE_ERROR_MESSAGE;
   return error instanceof Error && error.message ? error.message : fallback;
 }
+
+/** True for a PostgreSQL unique violation (23505), optionally on one named constraint/index; follows Drizzle's `cause`. */
+export function isUniqueViolation(error: unknown, constraint?: string): boolean {
+  for (let current: unknown = error, depth = 0; current && depth < 5; current = (current as { cause?: unknown }).cause, depth += 1) {
+    const candidate = current as { code?: unknown; constraint?: unknown };
+    if (candidate.code === "23505") return constraint === undefined || candidate.constraint === constraint;
+  }
+  return false;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeError, GENERIC_DATABASE_ERROR_MESSAGE, isDatabaseError, studioSafeErrorMessage } from "./safe-error";
+import { describeError, GENERIC_DATABASE_ERROR_MESSAGE, isDatabaseError, isUniqueViolation, studioSafeErrorMessage } from "./safe-error";
 import { AppError } from "./errors";
 
 // Same shape as drizzle-orm 0.45 DrizzleQueryError wrapping a node-postgres DatabaseError.
@@ -36,5 +36,21 @@ describe("studioSafeErrorMessage", () => {
   it("keeps app errors and falls back for non-errors", () => {
     expect(studioSafeErrorMessage(new AppError("DRIVE_NOT_SHARED", "Folder belum dibagikan", 422), "Import gagal")).toBe("Folder belum dibagikan");
     expect(studioSafeErrorMessage(undefined, "Import gagal")).toBe("Import gagal");
+  });
+});
+
+describe("isUniqueViolation", () => {
+  const violation = (constraint: string) => Object.assign(new Error("duplicate key value violates unique constraint"), { code: "23505", severity: "ERROR", constraint });
+  it("matches 23505 directly or through Drizzle's cause, optionally by constraint", () => {
+    const wrapped = Object.assign(new Error("Failed query: insert into tenants"), { cause: violation("tenants_drive_verification_code_unique") });
+    expect(isUniqueViolation(wrapped)).toBe(true);
+    expect(isUniqueViolation(wrapped, "tenants_drive_verification_code_unique")).toBe(true);
+    expect(isUniqueViolation(wrapped, "tenants_slug_unique")).toBe(false);
+    expect(isUniqueViolation(violation("tenants_slug_unique"), "tenants_slug_unique")).toBe(true);
+  });
+  it("ignores other errors", () => {
+    expect(isUniqueViolation(new Error("x"))).toBe(false);
+    expect(isUniqueViolation(Object.assign(new Error("fk"), { code: "23503" }))).toBe(false);
+    expect(isUniqueViolation(undefined)).toBe(false);
   });
 });

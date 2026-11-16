@@ -33,6 +33,32 @@ Redis Compose dilindungi password. Tetapkan `REDIS_PASSWORD` yang kuat dan pasti
 
 Pada `NODE_ENV=production`, API key Drive diabaikan. Tanpa kredensial service account, akses Drive gagal dengan `DRIVE_NOT_CONFIGURED`; operator harus mengatur service account, bukan meminta studio membuat folder publik.
 
+### Verifikasi folder Drive (security review H4)
+
+Karena satu service account membaca folder semua studio, setiap studio punya kode verifikasi tetap (`tenants.drive_verification_code`, dibuat otomatis saat tenant dibuat; tenant lama diisi oleh migrasi 0002). Studio melihat nama file `frameselect-<kode>` beserta tombol salin di form galeri baru dan halaman Pengaturan. Langkah studio:
+
+1. Bagikan folder galeri (atau folder induknya) ke email service account sebagai **Viewer**.
+2. Buat file kosong atau Google Doc bernama `frameselect-<kode>` di folder galeri, atau sekali saja di folder induk langsung (mis. "Klien 2026") agar berlaku untuk semua subfolder langsung di bawahnya. Folder di atas induk tidak berlaku. Nama tidak peka huruf besar/kecil dan ekstensi diabaikan. Bila marker ada di folder induk, folder induk itulah yang harus dibagikan agar service account dapat melihat marker.
+3. Tempel tautan folder galeri.
+
+Web menolak folder tanpa marker dengan `422 DRIVE_FOLDER_NOT_VERIFIED`; worker memeriksa ulang sebelum setiap import/resync dan menandai galeri `FAILED` (event `IMPORT_FAILED` dengan `code: DRIVE_FOLDER_NOT_VERIFIED`) tanpa listing atau unduhan, jadi menghapus marker menghentikan resync berikutnya. File bernama seperti marker tidak pernah diimpor sebagai foto dan tidak dihitung sebagai file yang diabaikan. Development tanpa kredensial Drive sama sekali melewati pemeriksaan; production tidak pernah.
+
+**Konflik klaim folder.** Bila studio membuat galeri dari folder yang masih dipakai galeri non-deleted studio lain, request ditolak `409 DRIVE_FOLDER_CLAIMED` (studio lain tidak disebut) dan satu baris `platform_audit_events` dengan `action = 'DRIVE_FOLDER_CLAIM_CONFLICT'` dicatat: `tenant_id`/`metadata.requestingTenantId` = studio peminta, `actor_id` = user peminta, `metadata.existingTenantIds` = studio yang sudah memakai folder, `metadata.folderIdSha256` = SHA-256 hex folder ID (folder ID mentah tidak disimpan). Tinjau baris ini sebagai potensi insiden lintas tenant:
+
+```sql
+-- koneksi owner: konflik terbaru
+SELECT created_at, tenant_id, actor_id, metadata FROM platform_audit_events
+WHERE action = 'DRIVE_FOLDER_CLAIM_CONFLICT' ORDER BY created_at DESC LIMIT 50;
+-- galeri yang memakai folder tersebut
+SELECT id, tenant_id, status, deleted_at, created_at FROM galleries
+WHERE encode(sha256(convert_to(drive_folder_id, 'UTF8')), 'hex') = '<folderIdSha256>';
+-- sekali setelah deploy 0002: klaim lintas tenant yang sudah ada sebelum tripwire
+SELECT drive_folder_id, count(DISTINCT tenant_id) FROM galleries
+WHERE deleted_at IS NULL AND status <> 'DELETED' GROUP BY 1 HAVING count(DISTINCT tenant_id) > 1;
+```
+
+Hubungi kedua studio. Bila folder memang milik studio peminta (mis. pemakaian lama sudah selesai), studio lama menghapus galerinya (soft delete melepas klaim) lalu studio peminta mencoba lagi. Bila tidak ada penjelasan sah, perlakukan sebagai percobaan akses lintas tenant: suspend tenant peminta, periksa galerinya, dan minta studio pemilik meninjau siapa yang punya akses tulis ke folder. Studio yang sama boleh memakai folder yang sama untuk beberapa galeri.
+
 ### Email dan monitoring
 
 Verifikasi domain Resend. UptimeRobot memantau landing, `/health/ready`, media `/health`, dan synthetic gallery khusus tanpa data klien nyata.

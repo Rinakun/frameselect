@@ -47,6 +47,8 @@ pnpm dev:worker
 
 Untuk mengimpor foto, gunakan service account Google (disarankan): atur `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` untuk lokal atau `GOOGLE_SERVICE_ACCOUNT_KEY_B64` di production, lalu bagikan folder ke email service account sebagai Viewer. `GOOGLE_DRIVE_API_KEY` adalah fallback development dan memerlukan folder “Anyone with the link”. Jangan menggunakan scraping halaman Drive.
 
+Folder uji juga harus berisi **file verifikasi studio**: file kosong atau Google Doc bernama `frameselect-<kode studio>` (lihat nama persisnya di halaman Pengaturan atau form galeri baru; kode tersimpan di `tenants.drive_verification_code`). File itu boleh juga ditaruh di folder induk langsung. Tanpa file itu pembuatan galeri ditolak `DRIVE_FOLDER_NOT_VERIFIED` dan worker tidak mengimpor folder. Pengecualian hanya untuk development tanpa kredensial Drive sama sekali. Detail: `docs/operations.md` § Verifikasi folder Drive.
+
 ## Variabel penting
 
 Salin `.env.example`, lalu isi secret yang berbeda minimal 32 byte untuk Better Auth, sesi klien, cookie media, dan hashing IP. Runtime database wajib memakai role `frameselect_app` dengan `NOBYPASSRLS`; migrasi memakai `frameselect_owner`.

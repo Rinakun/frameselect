@@ -4,8 +4,8 @@ import { a, close, owner, seed } from "./fixtures";
 
 // Exercise the real worker and runtime-role transactions. Only external Drive/media
 // work is replaced; no database queries or gallery state transitions are mocked.
-const mocks = vi.hoisted(() => ({ list: vi.fn(), process: vi.fn() }));
-vi.mock("../../../apps/media-worker/src/drive", () => ({ listFolder: mocks.list }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), process: vi.fn(), marker: vi.fn() }));
+vi.mock("../../../apps/media-worker/src/drive", () => ({ listFolder: mocks.list, checkFolderMarker: mocks.marker }));
 vi.mock("../../../apps/media-worker/src/media", () => ({ processPhoto: mocks.process }));
 import { importGallery } from "../../../apps/media-worker/src/import-gallery";
 import { DriveCircuitOpenError } from "../../../apps/media-worker/src/drive-throttle";
@@ -22,6 +22,22 @@ beforeEach(async () => {
   await owner.query("update galleries set status='PROCESSING' where id=$1", [a.gallery]);
   mocks.list.mockResolvedValue(listing);
   mocks.process.mockResolvedValue(undefined);
+  mocks.marker.mockResolvedValue(true);
+});
+
+it("H4: refuses a folder without the studio marker using the tenant's stored code, with no photo rows", async () => {
+  mocks.marker.mockResolvedValue(false);
+  const photosBefore = (await owner.query("select count(*)::int as n from gallery_photos where gallery_id=$1", [a.gallery])).rows[0].n;
+  expect(await run()).toEqual({ failed: true, code: "DRIVE_FOLDER_NOT_VERIFIED" });
+  expect(mocks.marker).toHaveBeenCalledWith("fixture-drive-folder", null, "AAAAAAAA", expect.anything());
+  expect(mocks.list).not.toHaveBeenCalled();
+  expect(mocks.process).not.toHaveBeenCalled();
+  const row = (await owner.query("select status, last_import_error from galleries where id=$1", [a.gallery])).rows[0];
+  expect(row.status).toBe("FAILED");
+  expect(row.last_import_error).toContain("frameselect-AAAAAAAA");
+  const events = (await owner.query("select metadata from gallery_events where gallery_id=$1 and type='IMPORT_FAILED'", [a.gallery])).rows;
+  expect(events).toEqual([{ metadata: { code: "DRIVE_FOLDER_NOT_VERIFIED" } }]);
+  expect((await owner.query("select count(*)::int as n from gallery_photos where gallery_id=$1", [a.gallery])).rows[0].n).toBe(photosBefore);
 });
 afterAll(close);
 

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { galleryEventLabel } from "@/lib/gallery-labels";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { createGalleryToken } from "@frameselect/core";
 import { galleries, galleryEvents, photoFeedback } from "@frameselect/db/schema";
@@ -6,7 +7,7 @@ import { withTenant } from "@frameselect/db";
 import { notFound } from "next/navigation";
 import { requireTenantContext } from "@/lib/session";
 import { DashboardHeader } from "@/components/dashboard-header";
-import { StatusBadge } from "@/components/status-badge";
+import { GalleryStatusBadge } from "../../gallery-status-badge";
 import { GalleryActions } from "./gallery-actions";
 import { AutoRefresh } from "./auto-refresh";
 
@@ -37,10 +38,10 @@ export default async function GalleryDetailPage({ params }: { params: Promise<{ 
       eyebrow="Detail galeri"
       title={data.gallery.title}
       description={`${data.gallery.clientName} · Kedaluwarsa ${new Intl.DateTimeFormat("id-ID", { dateStyle: "long" }).format(data.gallery.expiresAt)}`}
-      action={<StatusBadge status={data.gallery.status} />}
+      action={<GalleryStatusBadge gallery={data.gallery} />}
     />
     <div className="mt-8">
-      <GalleryActions id={id} status={data.gallery.status} publicUrl={publicUrl} locked={!!data.gallery.lockedAt} failedCount={data.gallery.failedCount} />
+      <GalleryActions id={id} status={data.gallery.status} publicUrl={publicUrl} locked={!!(data.gallery.lockedAt||data.gallery.submittedAt)} failedCount={data.gallery.failedCount} />
     </div>
     <section className="mt-8 grid gap-4 sm:grid-cols-4">
       {[
@@ -81,7 +82,7 @@ export default async function GalleryDetailPage({ params }: { params: Promise<{ 
       <section className="rounded-2xl border border-[#173e2f]/10 bg-white p-6">
         <h2 className="text-lg font-bold">Aktivitas terbaru</h2>
         <div className="mt-5 grid gap-4">{data.events.map((event) => <div key={event.id} className="border-l-2 border-[#b9e4c9] pl-4">
-          <p className="text-sm font-bold">{event.type.replaceAll("_", " ")}</p>
+          <p className="text-sm font-bold">{galleryEventLabel(event.type)}</p>
           <p className="mt-1 text-xs text-[#173e2f]/45">{new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(event.createdAt)}</p>
         </div>)}</div>
       </section>

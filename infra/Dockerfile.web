@@ -35,6 +35,9 @@ FROM node:24-bookworm-slim AS runner
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
+# Docker sets HOSTNAME to the container id and Next standalone binds to it, so the server would
+# listen only on the container IP: the 127.0.0.1 healthcheck would fail and cloudflared never start.
+ENV HOSTNAME=0.0.0.0
 RUN groupadd --system --gid 1001 nodejs && useradd --system --uid 1001 --gid nodejs nextjs
 WORKDIR /app
 COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/standalone ./

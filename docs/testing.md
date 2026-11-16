@@ -106,3 +106,21 @@ Klik manual lewat browser setelah stack lokal (bagian di atas) berjalan. Impor f
 6. Klien: `/g/<token>` → PIN salah (“PIN tidak sesuai”) → PIN benar → pilih foto sampai kuota (pesan batas tercapai, tombol foto lain nonaktif) → klik cepat berturut-turut tidak memicu “Konflik perubahan” → komentar (HTML tampil sebagai teks) → kirim final (konfirmasi) → status terkunci → studio “Buka kembali” → klien bisa memilih lagi; `/dashboard/galleries/<id>/results` menampilkan pilihan + komentar.
 7. `/forgot-password` mencatat tautan reset di log web → `/reset-password?token=…` → `/login` menampilkan notifikasi sukses.
 8. Lebar 375px (`/`, `/login`, `/request-access`, galeri klien): tanpa scroll horizontal; tombol terjangkau.
+
+## Production Compose smoke test (tanpa Tunnel)
+
+Membuktikan stack production benar-benar naik (build image, `migrate` exit 0, web/worker sehat) dan bahwa pemisahan secret bekerja. Pakai nama project terpisah dan file env sementara **di luar repo** berisi nilai acak/dummy (R2 dan Drive boleh dummy; worker tetap harus berjalan dan idle). Jangan memakai project `frameselect` atau port 3000/5432/5433/6379.
+
+```bash
+E=/path/di-luar-repo/prodtest.env   # semua variabel .env.example; R2_* dan secret = nilai dummy/acak
+P="docker compose -p frameselect-prodtest --env-file $E -f infra/docker-compose.yml"
+$P up -d --build postgres redis migrate web worker     # tanpa cloudflared: tidak ada token Tunnel asli
+$P ps -a                                                # migrate Exited (0); web/worker healthy
+$P exec web node -e "fetch('http://127.0.0.1:3000/health/ready').then(r=>console.log(r.status))"   # 200
+$P exec worker node -e "fetch('http://127.0.0.1:4001').then(r=>console.log(r.status))"            # 200
+$P config | awk '/^  web:/,/^  worker:/' | grep -E 'R2_|OWNER|owner|TUNNEL'                       # harus kosong
+$P run --rm -w /app worker node node_modules/tsx/dist/cli.mjs ops/bootstrap-admin.ts admin@example.com 'kata-sandi-uji-1' 'Admin Uji'
+$P down -v                                              # hapus volume uji
+```
+
+Untuk backup/restore pada stack uji, ekspor `COMPOSE_PROJECT_NAME=frameselect-prodtest COMPOSE_FILE=$PWD/infra/docker-compose.yml COMPOSE_ENV_FILES=$E` lalu jalankan `ops/backup.sh` (membutuhkan `age`, `aws`, dan bucket; untuk uji lokal cukup `pg_dump | age` manual) dan `ops/restore-test.sh file.dump.age`. Restore test harus **gagal** untuk dump tanpa grant (`pg_dump --no-acl`) dan lulus untuk dump hasil `ops/backup.sh` atau dengan `--apply-grants`.

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import type { SQL } from "drizzle-orm";
+import { DrizzleQueryError } from "drizzle-orm";
+import { GENERIC_DATABASE_ERROR_MESSAGE } from "@frameselect/core";
 import { galleries, galleryEvents, galleryPhotos, outboxEvents, tenants } from "@frameselect/db/schema";
 
 const mocks = vi.hoisted(() => ({ tenant: vi.fn(), list: vi.fn(), process: vi.fn() }));
@@ -179,5 +181,30 @@ describe("import lifecycle guards", () => {
     expect(state.gallery.status).toBe("FAILED");
     expect(await importGallery(data)).toEqual({ skipped: true });
     expect(mocks.list).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("import error sanitization (security review L1)", () => {
+  it("keeps Drizzle query text and bound parameters out of last_import_error, logs and the rethrown error", async () => {
+    const state = setup();
+    const logged: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((line: unknown) => void logged.push(String(line)));
+    const cause = Object.assign(new Error("deadlock detected"), { code: "40P01", severity: "ERROR" });
+    let thrown = false;
+    state.beforeUpdate(() => {
+      if (thrown) return;
+      thrown = true;
+      throw new DrizzleQueryError('update "galleries" set "photo_count" = $1 where "drive_folder_id" = $2', [2, "drive-folder-secret-id"], cause);
+    });
+    const failure = await importGallery(data).then(() => null, (error: unknown) => error as Error);
+    expect(failure?.message).toBe("Database error 40P01: deadlock detected");
+    expect(state.gallery.status).toBe("FAILED");
+    expect(state.gallery.lastImportError).toBe(GENERIC_DATABASE_ERROR_MESSAGE);
+    const output = logged.join("\n");
+    expect(output).toContain("40P01");
+    for (const leaked of ["Failed query", "drive-folder-secret-id"]) {
+      expect(output).not.toContain(leaked);
+      expect(failure?.message).not.toContain(leaked);
+    }
   });
 });

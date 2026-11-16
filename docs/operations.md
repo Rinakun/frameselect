@@ -77,10 +77,10 @@ Jalankan `ops/restore-test.sh` minimal bulanan. Redis tidak dibackup sebagai sum
 
 - `/health/live`: proses web hidup;
 - `/health/ready`: database dapat diakses;
-- `/health/dependencies`: database + Redis, dilindungi `HEALTH_TOKEN`;
+- `/health/dependencies`: database + Redis, dilindungi `HEALTH_TOKEN` (wajib di production: tanpa token endpoint menjawab 404);
 - port worker 4001 internal: status media worker.
 
-Pantau CPU/RAM/disk, koneksi PostgreSQL, queue depth/oldest job, import success/failure, p95 API, error rate, PIN failures, R2, dan galeri aktif. Log JSON diputar menurut ukuran dan disimpan 14 hari.
+Pantau CPU/RAM/disk, koneksi PostgreSQL, queue depth/oldest job, import success/failure, p95 API, error rate, PIN failures (event galeri `PIN_BRUTE_FORCE_SUSPECTED`), jumlah klien Redis (web memakai satu koneksi per proses), R2, dan galeri aktif. Log JSON diputar menurut ukuran dan disimpan 14 hari.
 
 Trigger investigasi/upgrade: CPU >70% atau RAM >75% selama 15 menit; disk database >70%; p95 >500 ms atau error >1% selama 10 menit; job tertua >15 menit; R2 >8 GB; Workers >70.000 request/hari.
 

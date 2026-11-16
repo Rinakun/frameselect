@@ -145,11 +145,11 @@ gunakan tanda kutip, misalnya `EMAIL_FROM="Frameselect <noreply@example.com>"`.
 | `R2_BACKUP_BUCKET` | Nama bucket backup private, default `frameselect-backups`. |
 | `R2_ENDPOINT` | Endpoint S3 dari dashboard, misalnya `https://ACCOUNT_ID.r2.cloudflarestorage.com`. |
 | `TURNSTILE_SECRET_KEY` | Secret key widget Turnstile. |
-| `RESEND_API_KEY` | API key Resend untuk kirim email. |
+| `RESEND_API_KEY` | API key Resend untuk kirim email. Wajib di production bersama `EMAIL_FROM`: tanpa keduanya undangan/reset kata sandi gagal dengan error, bukan hilang diam-diam. |
 | `EMAIL_FROM` | Nama/alamat pengirim pada domain Resend terverifikasi. |
 | `LOG_LEVEL` | `info`. Jangan aktifkan logging secret. |
 | `SENTRY_DSN` | Opsional; kosong bila belum memakai Sentry, atau DSN project Sentry Anda. |
-| `HEALTH_TOKEN` | Token acak independen untuk `/health/dependencies`; simpan di monitoring privat. |
+| `HEALTH_TOKEN` | Wajib. Token acak independen untuk `/health/dependencies`; tanpa nilai ini endpoint menjawab 404 di production. Simpan di monitoring privat. |
 | `FRAMESELECT_OWNER_PASSWORD` | Password PostgreSQL owner acak; sama dengan URL migrasi. |
 | `FRAMESELECT_APP_PASSWORD` | Password PostgreSQL app acak yang berbeda dari owner. |
 | `CLOUDFLARE_TUNNEL_TOKEN` | Token connector tunnel pada langkah 4. |

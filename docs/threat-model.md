@@ -9,14 +9,15 @@ Foto klien, pilihan/komentar, PII galeri, kredensial studio, tenant boundary, ke
 | Ancaman | Kontrol implementasi |
 |---|---|
 | Enumerasi link | UUID + HMAC token, hanya SHA-256 token disimpan |
-| Brute-force PIN | Argon2id, 5/15 menit per galeri+HMAC IP, aggregate limit, Turnstile setelah 3 gagal |
+| Brute-force PIN | Argon2id, 5/15 menit per galeri+HMAC IP (Turnstile setelah 3 percobaan), Turnstile untuk semua IP setelah 10 percobaan per galeri, aggregate 30/15 menit per galeri, event `PIN_BRUTE_FORCE_SUSPECTED` untuk studio |
 | Kebocoran tenant | session membership, ENABLE ROW LEVEL SECURITY, runtime role non-owner dengan NOBYPASSRLS, tenant-scoped key |
 | Akses R2 langsung | bucket private, edge HMAC cookie, gallery ID match, origin check |
 | Race quota/multi-tab | `FOR UPDATE`, revision, `If-Match`, atomic count, idempotency |
 | CSRF | SameSite cookie, Better Auth protection, Origin check mutation custom |
 | XSS komentar | plain text 300 karakter, React escaping, CSP |
 | Image bomb/corrupt | size/pixel limit, magic bytes, Sharp `limitInputPixels`, concurrency 1 |
-| Secret/log leak | env root-only, log terstruktur, tidak mencatat PIN/token/Drive URL |
+| Secret/log leak | env root-only, log terstruktur, tidak mencatat PIN/token/Drive URL; error query hanya dicatat sebagai SQLSTATE + pesan driver (tanpa parameter), pesan error DB yang terlihat studio diganti pesan generik |
+| Spam form publik / body besar | Turnstile + rate limit per IP pada `/beta-requests`, escape HTML di email, body > 128 KB ditolak di `withApi` |
 | Queue loss | transactional outbox; Redis bukan source of truth |
 | Galeri terhapus hidup kembali | impor dibatasi status dan `deleted_at`, update kondisional, berhenti saat status berubah; lookup publik menolak soft-delete; purge memeriksa status |
 | Tenant suspended tetap aktif | lookup publik mensyaratkan tenant `active`; worker melewati job impor tenant nonaktif saat mulai |

@@ -39,6 +39,15 @@ export function galleryStatusLabel(status: string) {
   return statusLabels[status] ?? "Status lainnya";
 }
 
-export function galleryEventLabel(type: string) {
-  return eventLabels[type] ?? "Aktivitas lainnya";
+// More specific labels for an event type, keyed by `metadata.code` (e.g. IMPORT_FAILED codes).
+const eventCodeLabels: Record<string, Record<string, string>> = {
+  IMPORT_FAILED: {
+    DRIVE_FOLDER_NOT_VERIFIED: "Impor gagal: folder belum terverifikasi",
+    DRIVE_NOT_SHARED: "Impor gagal: folder belum dibagikan",
+  },
+};
+
+export function galleryEventLabel(type: string, metadata?: unknown) {
+  const code = metadata && typeof metadata === "object" ? (metadata as { code?: unknown }).code : undefined;
+  return (typeof code === "string" ? eventCodeLabels[type]?.[code] : undefined) ?? eventLabels[type] ?? "Aktivitas lainnya";
 }

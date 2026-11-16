@@ -82,7 +82,7 @@ export default async function GalleryDetailPage({ params }: { params: Promise<{ 
       <section className="rounded-2xl border border-[#173e2f]/10 bg-white p-6">
         <h2 className="text-lg font-bold">Aktivitas terbaru</h2>
         <div className="mt-5 grid gap-4">{data.events.map((event) => <div key={event.id} className="border-l-2 border-[#b9e4c9] pl-4">
-          <p className="text-sm font-bold">{galleryEventLabel(event.type)}</p>
+          <p className="text-sm font-bold">{galleryEventLabel(event.type, event.metadata)}</p>
           <p className="mt-1 text-xs text-[#173e2f]/45">{new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(event.createdAt)}</p>
         </div>)}</div>
       </section>

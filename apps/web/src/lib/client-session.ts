@@ -42,10 +42,16 @@ export async function setClientCookies(input: { publicToken: string; galleryId: 
   const cookieStore = await cookies();
   const secure = process.env.NODE_ENV === "production";
   cookieStore.set(CLIENT_COOKIE, input.sessionToken, { httpOnly: true, secure, sameSite: "lax", path: "/", expires: input.expiresAt });
+  await setMediaCookie(input.galleryId, input.expiresAt);
+}
+
+/** Per-gallery media cookie verified by the media edge worker (workers/media-edge). */
+export async function setMediaCookie(galleryId: string, expiresAt: Date) {
   const mediaSecret = process.env.MEDIA_COOKIE_SECRET;
   if (!mediaSecret) throw new Error("MEDIA_COOKIE_SECRET belum dikonfigurasi");
-  const mediaValue = signMediaCookie({ galleryId: input.galleryId, expiresAt: Math.floor(input.expiresAt.getTime() / 1000) }, mediaSecret);
-  cookieStore.set(MEDIA_COOKIE, mediaValue, { httpOnly: true, secure, sameSite: "lax", path: "/", expires: input.expiresAt, domain: process.env.MEDIA_COOKIE_DOMAIN || undefined });
+  const mediaValue = signMediaCookie({ galleryId, expiresAt: Math.floor(expiresAt.getTime() / 1000) }, mediaSecret);
+  const cookieStore = await cookies();
+  cookieStore.set(MEDIA_COOKIE, mediaValue, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", expires: expiresAt, domain: process.env.MEDIA_COOKIE_DOMAIN || undefined });
 }
 
 export async function currentUserAgent(): Promise<string> { return (await headers()).get("user-agent") ?? "unknown"; }

@@ -13,8 +13,13 @@ Base path: `/api/v1`. Semua error memakai `{ error: { code, message, details, re
 | POST | `/galleries/:id/unlock` | membuka kembali hasil final |
 | GET | `/galleries/:id/results` | pilihan dan komentar |
 | GET | `/galleries/:id/events` | audit timeline |
+| POST | `/galleries/:id/media-session` | set cookie media `fs_media_auth` 1 jam untuk pratinjau halaman hasil studio |
 
 Tenant selalu diambil dari database session + membership.
+
+`PATCH /galleries/:id` hanya mengubah field yang dikirim: `clientEmail` tidak disentuh jika tidak ada di body, dan `clientEmail: ""` menghapusnya. `expiresAt` dibatasi maksimal 90 hari dari sekarang, sama seperti saat membuat galeri (`422 EXPIRY_TOO_LONG`). Galeri `DELETED`/`EXPIRED` (atau yang punya `deleted_at`) tidak dapat diubah (`409 GALLERY_NOT_EDITABLE`).
+
+`POST /galleries/:id/media-session` dipanggil halaman hasil studio sebelum menampilkan gambar: domain media privat hanya melayani request dengan cookie `fs_media_auth` milik galeri itu. Cookie berlaku 1 jam, ditandatangani dengan signer yang sama dengan cookie klien, dan hanya diberikan untuk galeri milik tenant session yang belum dihapus.
 
 Import manual hanya menerima `DRAFT`, `READY`, `FAILED`, dan `OPEN` yang belum kedaluwarsa, dihapus, dikunci, atau dikirim final (`locked_at`/`submitted_at`; bukan status enum). `PROCESSING` tetap menghasilkan `IMPORT_IN_PROGRESS`. Resync `OPEN` diperbolehkan agar studio dapat memperbarui folder sebelum final: galeri menjadi `PROCESSING`, lalu `READY` dan perlu dipublish lagi. ID foto dan feedback lama dipertahankan, termasuk feedback foto yang hilang dari Drive. Session klien yang sudah ada tetap dapat menyimpan feedback dengan aturan revision/kuota yang sama; resync tidak mereset atau menulis feedback. Pengecekan import memakai row lock yang sama dengan feedback/submit: final yang sudah tersimpan sebelum import ditolak; submit setelah permintaan resync tetap mengikuti alur final yang ada.
 
@@ -28,6 +33,8 @@ Import manual hanya menerima `DRAFT`, `READY`, `FAILED`, dan `OPEN` yang belum k
 | POST | `/public/galleries/:token/feedback` | batch autosave |
 | POST | `/public/galleries/:token/submit` | final lock |
 
+Verifikasi PIN: maksimal 5 percobaan per 15 menit per galeri+IP (Turnstile wajib mulai percobaan ke-4 dari IP yang sama) dan maksimal 30 percobaan per 15 menit per galeri dari semua IP. Mulai percobaan ke-11 per galeri dalam satu jendela, Turnstile wajib untuk semua IP; request tanpa Turnstile yang valid ditolak sebelum dihitung. Saat ambang itu tercapai, event `PIN_BRUTE_FORCE_SUSPECTED` dicatat sekali per jendela dan tampil di timeline galeri studio.
+
 Feedback wajib membawa `Idempotency-Key` dan `If-Match: <revision>`. Session klien hanya melalui cookie `Secure`, `HttpOnly`, `SameSite=Lax`; header session custom tidak didukung.
 
 ## Platform admin
@@ -40,6 +47,18 @@ Feedback wajib membawa `Idempotency-Key` dan `If-Match: <revision>`. Session kli
 | GET | `/invitations/:token` | metadata undangan |
 | POST | `/invitations/:token/accept` | terima undangan |
 
+## Publik lain
+
+| Method | Path | Fungsi |
+|---|---|---|
+| POST | `/beta-requests` | permintaan akses beta; wajib `turnstileToken`, maksimal 5 per jam per IP (hash HMAC) |
+
+## Aturan umum
+
+- Body request di atas 128 KB ditolak dengan `413 PAYLOAD_TOO_LARGE` (cek `Content-Length` lalu pembacaan stream terbatas di `withApi`). Batas ini memberi ruang untuk batch feedback terbesar (100 item dengan komentar 300 karakter).
+- Parameter rute `:id` wajib UUID; nilai lain langsung `404 NOT_FOUND`.
+- Error server (500) tidak pernah mencatat teks query atau parameter SQL; log hanya berisi SQLSTATE dan pesan driver.
+
 ## Kode konflik penting
 
 - `409 STALE_REVISION`: data berubah di tab lain.
@@ -47,4 +66,10 @@ Feedback wajib membawa `Idempotency-Key` dan `If-Match: <revision>`. Session kli
 - `409 IMPORT_IN_PROGRESS`: impor galeri masih diproses.
 - `409 GALLERY_NOT_IMPORTABLE`: status atau kondisi galeri tidak mengizinkan import/resync.
 - `409 GALLERY_LOCKED`: hasil sudah dikirim final.
-- `429 PIN_RATE_LIMITED`: lima percobaan per 15 menit terlampaui.
+- `409 GALLERY_NOT_EDITABLE`: galeri sudah dihapus atau kedaluwarsa sehingga tidak dapat diedit.
+- `403 TURNSTILE_REQUIRED` / `403 TURNSTILE_FAILED`: verifikasi Turnstile diperlukan atau gagal (verify-pin, beta request).
+- `413 PAYLOAD_TOO_LARGE`: body melebihi 128 KB.
+- `422 EXPIRY_TOO_LONG`: masa berlaku melebihi 90 hari.
+- `422 INVALID_CURSOR`: cursor halaman foto tidak valid.
+- `429 PIN_RATE_LIMITED`: batas percobaan PIN per galeri+IP (5/15 menit) atau per galeri (30/15 menit) terlampaui.
+- `429 RATE_LIMITED`: batas permintaan beta per IP terlampaui.

@@ -127,3 +127,5 @@ export function calculateExpiry(days = 30): Date {
 }
 
 export { AppError } from "./errors";
+export { describeError, GENERIC_DATABASE_ERROR_MESSAGE, isDatabaseError, studioSafeErrorMessage } from "./safe-error";
+export type { SafeErrorSummary } from "./safe-error";

@@ -2,7 +2,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db, schema } from "@frameselect/db";
 import { hashSecret, verifySecret } from "@frameselect/core";
-import { sendEmail } from "./email";
+import { escapeHtml, sendEmail } from "./email";
 
 const baseURL = process.env.BETTER_AUTH_URL ?? process.env.APP_URL ?? "http://localhost:3000";
 
@@ -27,7 +27,7 @@ export const auth = betterAuth({
       await sendEmail({
         to: user.email,
         subject: "Atur ulang kata sandi Frameselect",
-        html: `<p>Halo ${user.name},</p><p>Gunakan tautan berikut untuk mengatur ulang kata sandi Anda. Tautan ini akan kedaluwarsa.</p><p><a href="${url}">Atur ulang kata sandi</a></p>`,
+        html: `<p>Halo ${escapeHtml(user.name)},</p><p>Gunakan tautan berikut untuk mengatur ulang kata sandi Anda. Tautan ini akan kedaluwarsa.</p><p><a href="${url}">Atur ulang kata sandi</a></p>`,
       });
     },
   },

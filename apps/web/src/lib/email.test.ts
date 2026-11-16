@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { sendEmail } from "./email";
+import { escapeHtml, sendEmail } from "./email";
 
 const email = {
   to: "owner@example.com",
@@ -24,12 +24,20 @@ describe("sendEmail tanpa Resend", () => {
     expect(info.mock.calls.flat().join(" ")).toContain("http://localhost:3000/invite/abc123");
   });
 
-  it("tidak pernah mencatat tautan/token di production", async () => {
+  it("tidak pernah mencatat tautan/token di production dan gagal jelas (L7)", async () => {
     vi.stubEnv("NODE_ENV", "production");
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    await sendEmail(email);
+    const failure = await sendEmail(email).then(() => null, (error: unknown) => error as Error);
+    expect(failure?.message).toContain("belum dikonfigurasi");
+    expect(failure?.message).not.toContain("abc123");
     expect(info).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalled();
+  });
+});
+
+describe("escapeHtml", () => {
+  it("menetralkan markup dari input pengguna", () => {
+    expect(escapeHtml(`<a href="https://evil.example">Bayar</a> & 'x'`)).toBe("&lt;a href=&quot;https://evil.example&quot;&gt;Bayar&lt;/a&gt; &amp; &#39;x&#39;");
   });
 });

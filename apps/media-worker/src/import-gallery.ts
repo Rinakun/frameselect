@@ -1,6 +1,6 @@
 import { and, count, eq, isNull, notInArray } from "drizzle-orm";
 import { MAX_FILE_BYTES, MAX_IMAGE_PIXELS } from "@frameselect/contracts";
-import { AppError } from "@frameselect/core";
+import { AppError, describeError, isDatabaseError, studioSafeErrorMessage } from "@frameselect/core";
 import { galleries, galleryEvents, galleryPhotos, outboxEvents, tenants } from "@frameselect/db/schema";
 import { withTenant } from "@frameselect/db";
 import { listFolder } from "./drive";
@@ -104,7 +104,7 @@ export async function importGallery(data: { tenantId: string; galleryId: string;
             },
             async (attempt, error, delayMs) => {
               if (error instanceof DriveThrottledError) log("warn", "drive_throttled", { galleryId: gallery.id, photoIndex: index, attempt, delayMs, status: error.httpStatus, reason: error.reason });
-              await withTenant(data.tenantId, (tx) => tx.update(galleryPhotos).set({ retryCount: attempt, errorMessage: String(error) }).where(eq(galleryPhotos.id, prepared.photo!.id)));
+              await withTenant(data.tenantId, (tx) => tx.update(galleryPhotos).set({ retryCount: attempt, errorMessage: studioSafeErrorMessage(error, "Percobaan ulang memproses foto") }).where(eq(galleryPhotos.id, prepared.photo!.id)));
             },
           );
           await withTenant(data.tenantId, (tx) => tx.update(galleryPhotos).set({ status: "ready", errorCode: null, errorMessage: null }).where(eq(galleryPhotos.id, prepared.photo!.id)));
@@ -118,7 +118,7 @@ export async function importGallery(data: { tenantId: string; galleryId: string;
             throw error;
           }
           failed += 1;
-          await withTenant(data.tenantId, (tx) => tx.update(galleryPhotos).set({ status: "failed", errorCode: error instanceof AppError ? error.code : "PROCESSING_FAILED", errorMessage: error instanceof Error ? error.message : "Gagal memproses foto", retryCount: 3 }).where(eq(galleryPhotos.id, prepared.photo!.id)));
+          await withTenant(data.tenantId, (tx) => tx.update(galleryPhotos).set({ status: "failed", errorCode: error instanceof AppError ? error.code : "PROCESSING_FAILED", errorMessage: studioSafeErrorMessage(error, "Gagal memproses foto"), retryCount: 3 }).where(eq(galleryPhotos.id, prepared.photo!.id)));
         }
       }
 
@@ -143,12 +143,19 @@ export async function importGallery(data: { tenantId: string; galleryId: string;
       return { throttled: true };
     }
     const changed = await withTenant(data.tenantId, async (tx) => {
-      const rows = await tx.update(galleries).set({ status: "FAILED", lastImportError: error instanceof Error ? error.message : "Import gagal" }).where(processingGallery(gallery.id)).returning({ id: galleries.id });
+      const rows = await tx.update(galleries).set({ status: "FAILED", lastImportError: studioSafeErrorMessage(error, "Import gagal") }).where(processingGallery(gallery.id)).returning({ id: galleries.id });
       if (!rows.length) return false;
       await tx.insert(galleryEvents).values({ tenantId: data.tenantId, galleryId: data.galleryId, type: "IMPORT_FAILED", actor: "system", metadata: { code: error instanceof AppError ? error.code : "UNKNOWN" } });
       return true;
     });
     if (!changed) return stopped();
+    // BullMQ stores and the worker logs error.message; a Drizzle query error message carries
+    // every bound parameter, so hand on only the SQLSTATE and driver message.
+    if (isDatabaseError(error)) {
+      const summary = describeError(error);
+      log("error", "import_database_error", { galleryId: gallery.id, ...summary });
+      throw new Error(`Database error${summary.code ? ` ${summary.code}` : ""}: ${summary.message}`);
+    }
     throw error;
   }
 }

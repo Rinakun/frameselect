@@ -1,4 +1,6 @@
+import type { Metadata } from "next";
 import { LegalPage } from "@/components/legal-page";
+export const metadata: Metadata = { title: "Kebijakan Privasi" };
 export default function PrivacyPage(){return <LegalPage eyebrow="Legal" title="Kebijakan Privasi" updated="28 Oktober 2026">
   <p>Frameselect memproses data seperlunya untuk membantu studio fotografi membagikan galeri dan menerima pilihan foto dari klien. Kami tidak menjual data pribadi.</p>
   <h2>Data yang kami proses</h2><ul><li>Data akun studio: nama, email, keanggotaan tenant, dan sesi login.</li><li>Data galeri: nama dan email klien (jika diisi), ID folder Google Drive, kuota, masa berlaku, pilihan, dan komentar.</li><li>Data teknis: alamat IP dan user-agent yang telah di-HMAC/hash, waktu akses, error, dan audit tindakan penting.</li><li>Derivatif foto: tiga versi WebP untuk thumb, grid, dan preview.</li></ul>

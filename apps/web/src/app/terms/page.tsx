@@ -1,4 +1,6 @@
+import type { Metadata } from "next";
 import { LegalPage } from "@/components/legal-page";
+export const metadata: Metadata = { title: "Syarat Penggunaan" };
 export default function TermsPage(){return <LegalPage eyebrow="Legal" title="Syarat Penggunaan" updated="28 Oktober 2026">
   <p>Dengan menggunakan Frameselect, studio, anggota studio, dan klien menyetujui ketentuan berikut. Layanan closed beta disediakan untuk evaluasi dan dapat berubah.</p>
   <h2>Ruang lingkup layanan</h2><p>Frameselect membantu studio mengubah folder Google Drive menjadi galeri pemilihan foto berbasis tautan dan PIN. Aplikasi bukan layanan editing, penyimpanan original jangka panjang, pembayaran, atau pengiriman hasil final.</p>

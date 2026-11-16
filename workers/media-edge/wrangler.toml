@@ -13,3 +13,21 @@ bucket_name = "frameselect-media"
 ALLOWED_ORIGIN = "https://example.com"
 
 # Add MEDIA_COOKIE_SECRET through: pnpm wrangler secret put MEDIA_COOKIE_SECRET
+
+# Production (deploy with: pnpm --filter @frameselect/media-edge exec wrangler deploy --env production).
+# Bindings/vars are not inherited by named environments, so they are repeated here.
+[env.production]
+name = "frameselect-media-edge"
+workers_dev = false
+routes = [{ pattern = "frameselect-media.rinakun.my.id", custom_domain = true }]
+
+[[env.production.r2_buckets]]
+binding = "MEDIA_BUCKET"
+# Must equal R2_BUCKET in /opt/frameselect/.env.production.
+bucket_name = "frameselect"
+
+[env.production.vars]
+ALLOWED_ORIGIN = "https://frameselect.rinakun.my.id"
+
+# Secret (same value as MEDIA_COOKIE_SECRET in .env.production):
+#   pnpm --filter @frameselect/media-edge exec wrangler secret put MEDIA_COOKIE_SECRET --env production

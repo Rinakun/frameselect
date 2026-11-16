@@ -1,5 +1,5 @@
 import { AppError, naturalCompare } from "@frameselect/core";
-import { classifyDriveResponse, driveFetch, driveNotSharedMessage, getDriveAuth, getServiceAccountEmail, type DriveAuth } from "@frameselect/core/google-drive";
+import { checkFolderVerification, classifyDriveResponse, driveFetch, driveNotSharedMessage, getDriveAuth, getServiceAccountEmail, looksLikeDriveVerificationMarker, type DriveAuth } from "@frameselect/core/google-drive";
 import { MAX_GALLERY_PHOTOS } from "@frameselect/contracts";
 import { DriveCircuitBreaker, DriveThrottledError } from "./drive-throttle";
 
@@ -39,6 +39,12 @@ export async function driveError(response: Response, code: string, label: string
   throw new AppError(code, `${label} (${failure.status}${failure.reason ? ` ${failure.reason}` : ""})`, failure.status >= 500 ? 502 : 422, { status: failure.status, reason: failure.reason });
 }
 
+/** Security review H4: true when the folder or its direct parent holds the studio's `frameselect-<code>` marker. Throttling goes through the breaker like every other Drive call. */
+export async function checkFolderMarker(folderId:string,resourceKey:string|null|undefined,code:string,breaker=new DriveCircuitBreaker()):Promise<boolean>{
+  const credentials=auth();
+  return breaker.execute(async()=>(await checkFolderVerification(folderId,code,credentials,{resourceKey,onError:response=>driveError(response,"DRIVE_VERIFY_FAILED","Verifikasi folder Drive gagal")})).verified);
+}
+
 export async function listFolder(folderId:string,resourceKey?:string|null,breaker=new DriveCircuitBreaker()):Promise<{images:DriveFile[];ignoredFolders:number;ignoredFiles:number}>{
   const credentials=auth();
   // files.list on a folder the service account cannot see returns 200 with no files, so check the folder first.
@@ -58,9 +64,11 @@ export async function listFolder(folderId:string,resourceKey?:string|null,breake
     const body=await breaker.execute(async()=>{const response=await driveFetch(url,credentials,{headers:resourceKeyHeaders(folderId,resourceKey)});if(!response.ok)await driveError(response,"DRIVE_LIST_FAILED","Drive API mengembalikan error");return await response.json() as {files:DriveFile[];nextPageToken?:string}});
     files.push(...body.files);pageToken=body.nextPageToken;
   }while(pageToken);
-  const images=files.filter(file=>supported.has(file.mimeType)).sort((a,b)=>naturalCompare(a.name,b.name)).slice(0,MAX_GALLERY_PHOTOS);
+  // Verification markers are never photos, whatever their MIME type, and are not reported as ignored files.
+  const markers=files.filter(file=>file.mimeType!=="application/vnd.google-apps.folder"&&looksLikeDriveVerificationMarker(file.name)).length;
+  const images=files.filter(file=>supported.has(file.mimeType)&&!looksLikeDriveVerificationMarker(file.name)).sort((a,b)=>naturalCompare(a.name,b.name)).slice(0,MAX_GALLERY_PHOTOS);
   const folders=files.filter(file=>file.mimeType==="application/vnd.google-apps.folder").length;
-  return {images,ignoredFolders:folders,ignoredFiles:files.length-images.length-folders};
+  return {images,ignoredFolders:folders,ignoredFiles:Math.max(0,files.length-images.length-folders-markers)};
 }
 
 export async function downloadDriveFile(fileId:string,resourceKey?:string):Promise<Response>{

@@ -88,5 +88,20 @@ export async function lookupActiveMembership(
     : null;
 }
 
+/**
+ * First-claim tripwire (security review H4). Must run inside `withTenant`: the requesting tenant is
+ * read from `app.tenant_id` by the SECURITY DEFINER function, never passed in. Returns true when a
+ * non-deleted gallery of another tenant already uses the folder; the function then records a
+ * `DRIVE_FOLDER_CLAIM_CONFLICT` platform audit row in the caller's transaction, so the caller must
+ * commit (not throw inside the transaction) for the audit row to persist. Holds a transaction-level
+ * advisory lock on the folder until the caller's transaction ends.
+ */
+export async function driveFolderClaimedByOtherTenant(transaction: Transaction, folderId: string, actorId: string): Promise<boolean> {
+  const result = await transaction.execute<{ claimed: boolean }>(
+    sql`select drive_folder_claimed_by_other_tenant(${folderId}, ${actorId}) as claimed`,
+  );
+  return result.rows[0]?.claimed === true;
+}
+
 export { schema };
 export type { Database, Transaction };

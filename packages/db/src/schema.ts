@@ -2,6 +2,7 @@ import { relations, sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -133,9 +134,15 @@ export const tenants = pgTable(
     slug: varchar("slug", { length: 80 }).notNull(),
     status: tenantStatusEnum("status").notNull().default("active"),
     suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+    // Studio-specific Drive folder verification code (security review H4, migration 0002).
+    driveVerificationCode: varchar("drive_verification_code", { length: 8 }).notNull(),
     ...timestamps,
   },
-  (table) => [uniqueIndex("tenants_slug_unique").on(table.slug)],
+  (table) => [
+    uniqueIndex("tenants_slug_unique").on(table.slug),
+    uniqueIndex("tenants_drive_verification_code_unique").on(table.driveVerificationCode),
+    check("tenants_drive_verification_code_format", sql`${table.driveVerificationCode} ~ '^[A-HJKMNP-Z2-9]{8}$'`),
+  ],
 );
 
 export const tenantMemberships = pgTable(
@@ -226,6 +233,7 @@ export const galleries = pgTable(
     uniqueIndex("galleries_public_token_unique").on(table.publicTokenHash),
     index("galleries_tenant_status_idx").on(table.tenantId, table.status),
     index("galleries_expiry_idx").on(table.expiresAt),
+    index("galleries_drive_folder_idx").on(table.driveFolderId),
   ],
 );
 

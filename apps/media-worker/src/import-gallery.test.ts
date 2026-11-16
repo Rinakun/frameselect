@@ -5,9 +5,9 @@ import { DrizzleQueryError } from "drizzle-orm";
 import { GENERIC_DATABASE_ERROR_MESSAGE } from "@frameselect/core";
 import { galleries, galleryEvents, galleryPhotos, outboxEvents, tenants } from "@frameselect/db/schema";
 
-const mocks = vi.hoisted(() => ({ tenant: vi.fn(), list: vi.fn(), process: vi.fn() }));
+const mocks = vi.hoisted(() => ({ tenant: vi.fn(), list: vi.fn(), process: vi.fn(), marker: vi.fn() }));
 vi.mock("@frameselect/db", () => ({ withTenant: mocks.tenant }));
-vi.mock("./drive", () => ({ listFolder: mocks.list }));
+vi.mock("./drive", () => ({ listFolder: mocks.list, checkFolderMarker: mocks.marker }));
 vi.mock("./media", () => ({ processPhoto: mocks.process }));
 import { importGallery } from "./import-gallery";
 import { DriveCircuitOpenError, DriveThrottledError } from "./drive-throttle";
@@ -30,7 +30,7 @@ function setup(overrides: Partial<typeof galleries.$inferSelect> = {}, tenantSta
   };
   const tx = {
     select: vi.fn((fields?: unknown) => ({ from: (table: unknown) => ({ where: (predicate: SQL) => {
-      const rows = table === tenants ? [{ status: tenantStatus }]
+      const rows = table === tenants ? [{ status: tenantStatus, driveVerificationCode: "K7Q2XMPA" }]
         : table === galleries ? (matches(predicate) ? [{ ...gallery }] : [])
           : fields ? [{ value: 1 }] : [];
       return Object.assign(Promise.resolve(rows), { limit: async () => rows });
@@ -52,6 +52,7 @@ function setup(overrides: Partial<typeof galleries.$inferSelect> = {}, tenantSta
   };
   mocks.tenant.mockImplementation(async (_tenant, operation) => operation(tx));
   mocks.list.mockResolvedValue(listing);
+  mocks.marker.mockResolvedValue(true);
   mocks.process.mockResolvedValue(undefined);
   const remove = () => { gallery.status = "DELETED"; gallery.deletedAt = new Date(); };
   return { gallery, tx, predicates, events, retries, remove, beforeUpdate: (callback: () => void) => { beforeUpdate = callback; } };
@@ -181,6 +182,53 @@ describe("import lifecycle guards", () => {
     expect(state.gallery.status).toBe("FAILED");
     expect(await importGallery(data)).toEqual({ skipped: true });
     expect(mocks.list).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Drive folder verification marker (security review H4)", () => {
+  it("checks the studio's marker before listing and imports a verified folder", async () => {
+    const state = setup();
+    await importGallery(data);
+    expect(mocks.marker).toHaveBeenCalledWith(state.gallery.driveFolderId, state.gallery.driveResourceKey, "K7Q2XMPA", expect.anything());
+    expect(mocks.marker.mock.invocationCallOrder[0]).toBeLessThan(mocks.list.mock.invocationCallOrder[0]!);
+    expect(state.gallery.status).toBe("READY");
+  });
+
+  it.each([0, 1])("refuses an unverified folder without listing or downloading (autoRetry=%s)", async autoRetry => {
+    const state = setup({ status: autoRetry ? "FAILED" : "PROCESSING" });
+    mocks.marker.mockResolvedValue(false);
+    expect(await importGallery({ ...data, autoRetry })).toEqual({ failed: true, code: "DRIVE_FOLDER_NOT_VERIFIED" });
+    expect(mocks.list).not.toHaveBeenCalled();
+    expect(mocks.process).not.toHaveBeenCalled();
+    expect(state.gallery.status).toBe("FAILED");
+    expect(state.gallery.lastImportError).toContain("“frameselect-K7Q2XMPA”");
+    expect(state.events).toEqual([expect.objectContaining({ type: "IMPORT_FAILED", metadata: { code: "DRIVE_FOLDER_NOT_VERIFIED" } })]);
+    expect(state.retries).toEqual([]);
+    // The FAILED write is conditional on the gallery still being PROCESSING and not deleted.
+    const last = state.predicates.at(-1)!;
+    expect(last.sql).toContain('"galleries"."deleted_at" is null');
+    expect(last.params).toEqual([data.galleryId, "PROCESSING"]);
+    // A redelivered job does nothing more.
+    expect(await importGallery(data)).toEqual({ skipped: true });
+    expect(mocks.marker).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not overwrite a deletion that happens during verification", async () => {
+    const state = setup();
+    mocks.marker.mockImplementation(async () => { state.remove(); return false; });
+    expect(await importGallery(data)).toEqual({ skipped: true });
+    expect(state.gallery.status).toBe("DELETED");
+    expect(state.events).toEqual([]);
+  });
+
+  it("keeps the throttle-retry path when Drive throttles the verification itself", async () => {
+    const state = setup();
+    mocks.marker.mockRejectedValue(new DriveCircuitOpenError(6));
+    expect(await importGallery(data)).toEqual({ throttled: true });
+    expect(mocks.list).not.toHaveBeenCalled();
+    expect(state.gallery.status).toBe("FAILED");
+    expect(state.retries).toHaveLength(1);
+    expect(state.retries[0]).toMatchObject({ payload: { ...data, autoRetry: 1 } });
   });
 });
 

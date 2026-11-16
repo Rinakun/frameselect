@@ -17,6 +17,8 @@ Base path: `/api/v1`. Semua error memakai `{ error: { code, message, details, re
 
 Tenant selalu diambil dari database session + membership.
 
+`POST /galleries` memverifikasi folder Drive sebelum menyimpan galeri (security review H4): (1) bila galeri non-deleted milik studio **lain** sudah memakai `drive_folder_id` yang sama, request ditolak `409 DRIVE_FOLDER_CLAIMED` tanpa menyebut studio mana dan baris `DRIVE_FOLDER_CLAIM_CONFLICT` dicatat di `platform_audit_events` (studio yang sama boleh memakai ulang foldernya); (2) folder harus dapat dibaca service account; (3) folder itu sendiri atau folder induk langsungnya harus berisi file non-trash bernama `frameselect-<kode studio>` (tidak peka huruf besar/kecil, ekstensi diabaikan, Google Doc juga berlaku). Tanpa file itu responsnya `422 DRIVE_FOLDER_NOT_VERIFIED` dengan pesan yang menyebut nama file persisnya dan `details.markerName`. Worker memeriksa aturan yang sama sebelum listing/unduhan setiap import dan resync; folder yang tidak terverifikasi membuat galeri `FAILED` dengan panduan yang sama di `lastImportError`. Tidak ada endpoint yang mengubah `drive_folder_id` setelah galeri dibuat. Hanya development tanpa kredensial Drive sama sekali yang melewati pemeriksaan folder; production tidak pernah.
+
 `PATCH /galleries/:id` hanya mengubah field yang dikirim: `clientEmail` tidak disentuh jika tidak ada di body, dan `clientEmail: ""` menghapusnya. `expiresAt` dibatasi maksimal 90 hari dari sekarang, sama seperti saat membuat galeri (`422 EXPIRY_TOO_LONG`). Galeri `DELETED`/`EXPIRED` (atau yang punya `deleted_at`) tidak dapat diubah (`409 GALLERY_NOT_EDITABLE`).
 
 Publish memakai row lock dan menerima `READY` atau publish ulang `OPEN` yang belum dikunci/dikirim final, dihapus, atau kedaluwarsa (termasuk `expires_at` yang sudah lewat). Status selain `READY`/`OPEN` menghasilkan `409 GALLERY_NOT_READY`; kondisi dihapus/kedaluwarsa/final menghasilkan `409 GALLERY_NOT_EDITABLE`. Unlock memakai row lock yang sama dan hanya menerima galeri dengan `locked_at` atau `submitted_at`, belum dihapus, dan belum kedaluwarsa (termasuk final yang dikirim saat resync, meskipun impor masih berjalan atau gagal); kondisi lain menghasilkan `409 GALLERY_NOT_EDITABLE`. Unlock menghapus kedua penanda final dan menaikkan revision sekali.
@@ -72,9 +74,11 @@ Submit memeriksa kembali jumlah pilihan di bawah row lock terhadap `max_selectio
 - `409 GALLERY_LOCKED`: hasil sudah dikirim final.
 - `409 GALLERY_NOT_READY`: galeri belum berstatus `READY`/`OPEN` untuk publish.
 - `409 GALLERY_NOT_EDITABLE`: kondisi galeri tidak mengizinkan edit/publish/unlock (dihapus, kedaluwarsa, atau penanda final tidak sesuai operasi).
+- `409 DRIVE_FOLDER_CLAIMED`: folder Drive sudah dipakai galeri aktif studio lain (studio lain tidak disebut); hubungi admin.
 - `403 TURNSTILE_REQUIRED` / `403 TURNSTILE_FAILED`: verifikasi Turnstile diperlukan atau gagal (verify-pin, beta request).
 - `413 PAYLOAD_TOO_LARGE`: body melebihi 128 KB.
 - `422 EXPIRY_TOO_LONG`: masa berlaku melebihi 90 hari.
+- `422 DRIVE_FOLDER_NOT_VERIFIED`: folder dan folder induk langsungnya tidak berisi file `frameselect-<kode studio>`; `details.markerName` berisi nama file yang harus dibuat.
 - `422 INVALID_CURSOR`: cursor halaman foto tidak valid.
 - `429 PIN_RATE_LIMITED`: batas percobaan PIN per galeri+IP (5/15 menit) atau per galeri (30/15 menit) terlampaui.
 - `429 RATE_LIMITED`: batas permintaan beta per IP terlampaui.

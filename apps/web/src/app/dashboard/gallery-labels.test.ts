@@ -19,4 +19,11 @@ describe("studio gallery labels", () => {
     expect(galleryEventLabel("PIN_BRUTE_FORCE_SUSPECTED")).toBe("Percobaan PIN mencurigakan");
     expect(galleryEventLabel("FUTURE_EVENT")).toBe("Aktivitas lainnya");
   });
+
+  it("labels Drive verification import failures from the event code (security review H4)", () => {
+    expect(galleryEventLabel("IMPORT_FAILED", { code: "DRIVE_FOLDER_NOT_VERIFIED" })).toBe("Impor gagal: folder belum terverifikasi");
+    expect(galleryEventLabel("IMPORT_FAILED", { code: "UNKNOWN" })).toBe("Impor gagal");
+    expect(galleryEventLabel("IMPORT_FAILED", null)).toBe("Impor gagal");
+    expect(galleryEventLabel("IMPORT_COMPLETED", { code: "DRIVE_FOLDER_NOT_VERIFIED" })).toBe("Impor selesai");
+  });
 });

@@ -1,9 +1,10 @@
 import { and, count, eq, isNull, notInArray } from "drizzle-orm";
 import { MAX_FILE_BYTES, MAX_IMAGE_PIXELS } from "@frameselect/contracts";
 import { AppError, describeError, isDatabaseError, studioSafeErrorMessage } from "@frameselect/core";
+import { driveFolderNotVerifiedMessage, driveVerificationMarkerName } from "@frameselect/core/google-drive";
 import { galleries, galleryEvents, galleryPhotos, outboxEvents, tenants } from "@frameselect/db/schema";
 import { withTenant } from "@frameselect/db";
-import { listFolder } from "./drive";
+import { checkFolderMarker, listFolder } from "./drive";
 import { autoRetryDelayMs, DriveCircuitBreaker, DriveCircuitOpenError, DriveThrottledError, MAX_AUTO_RETRIES, readDriveRetryPolicy, throttledImportMessage } from "./drive-throttle";
 import { processPhoto } from "./media";
 
@@ -20,7 +21,7 @@ function requireUpdated(rows: { id: string }[]) {
 
 export async function importGallery(data: { tenantId: string; galleryId: string; autoRetry?: number }) {
   const tenant = await withTenant(data.tenantId, async tx =>
-    (await tx.select({ status: tenants.status }).from(tenants).where(eq(tenants.id, data.tenantId)).limit(1))[0]);
+    (await tx.select({ status: tenants.status, driveVerificationCode: tenants.driveVerificationCode }).from(tenants).where(eq(tenants.id, data.tenantId)).limit(1))[0]);
   if (tenant?.status !== "active") {
     log("info", "import_tenant_skipped", { galleryId: data.galleryId, tenantId: data.tenantId, status: tenant?.status });
     return { skipped: true };
@@ -48,6 +49,11 @@ export async function importGallery(data: { tenantId: string; galleryId: string;
       // of ordinary failures must leave FAILED alone.
       requireUpdated(await withTenant(data.tenantId, tx => tx.update(galleries).set({ status: "PROCESSING" })
         .where(and(eq(galleries.id, gallery.id), eq(galleries.status, "FAILED"), isNull(galleries.deletedAt))).returning({ id: galleries.id })));
+    }
+    // Security review H4: the shared service account can read other studios' folders, so only a
+    // folder carrying this studio's marker is imported. Nothing is listed or downloaded otherwise.
+    if (!await checkFolderMarker(gallery.driveFolderId, gallery.driveResourceKey, tenant.driveVerificationCode, breaker)) {
+      throw new AppError("DRIVE_FOLDER_NOT_VERIFIED", driveFolderNotVerifiedMessage(tenant.driveVerificationCode), 422, { markerName: driveVerificationMarkerName(tenant.driveVerificationCode) });
     }
     const listing = await listFolder(gallery.driveFolderId, gallery.driveResourceKey, breaker);
     const driveIds = listing.images.map((file) => file.id);
@@ -149,6 +155,11 @@ export async function importGallery(data: { tenantId: string; galleryId: string;
       return true;
     });
     if (!changed) return stopped();
+    if (error instanceof AppError && error.code === "DRIVE_FOLDER_NOT_VERIFIED") {
+      // An expected studio-side condition, not a job failure: no BullMQ retry, no error log.
+      log("warn", "import_folder_not_verified", { galleryId: gallery.id, tenantId: data.tenantId });
+      return { failed: true, code: error.code };
+    }
     // BullMQ stores and the worker logs error.message; a Drizzle query error message carries
     // every bound parameter, so hand on only the SQLSTATE and driver message.
     if (isDatabaseError(error)) {
